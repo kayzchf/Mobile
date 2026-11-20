@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../services/lbs_service.dart';
 import '../../services/notification_service.dart';
@@ -68,18 +68,18 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
   String _getZodiac(DateTime date) {
     final m = date.month;
     final d = date.day;
-    if ((m == 3 && d >= 21) || (m == 4 && d <= 19)) return 'Aries ♈ (Api)';
-    if ((m == 4 && d >= 20) || (m == 5 && d <= 20)) return 'Taurus ♉ (Tanah)';
-    if ((m == 5 && d >= 21) || (m == 6 && d <= 20)) return 'Gemini ♊ (Udara)';
-    if ((m == 6 && d >= 21) || (m == 7 && d <= 22)) return 'Cancer ♋ (Air)';
-    if ((m == 7 && d >= 23) || (m == 8 && d <= 22)) return 'Leo ♌ (Api)';
-    if ((m == 8 && d >= 23) || (m == 9 && d <= 22)) return 'Virgo ♍ (Tanah)';
-    if ((m == 9 && d >= 23) || (m == 10 && d <= 22)) return 'Libra ♎ (Udara)';
-    if ((m == 10 && d >= 23) || (m == 11 && d <= 21)) return 'Scorpio ♏ (Air)';
-    if ((m == 11 && d >= 22) || (m == 12 && d <= 21)) return 'Sagittarius ♐ (Api)';
-    if ((m == 12 && d >= 22) || (m == 1 && d <= 19)) return 'Capricorn ♑ (Tanah)';
-    if ((m == 1 && d >= 20) || (m == 2 && d <= 18)) return 'Aquarius ♒ (Udara)';
-    return 'Pisces ♓ (Air)';
+    if ((m == 3 && d >= 21) || (m == 4 && d <= 19)) return 'Aries â™ˆ (Api)';
+    if ((m == 4 && d >= 20) || (m == 5 && d <= 20)) return 'Taurus â™‰ (Tanah)';
+    if ((m == 5 && d >= 21) || (m == 6 && d <= 20)) return 'Gemini â™Š (Udara)';
+    if ((m == 6 && d >= 21) || (m == 7 && d <= 22)) return 'Cancer â™‹ (Air)';
+    if ((m == 7 && d >= 23) || (m == 8 && d <= 22)) return 'Leo â™Œ (Api)';
+    if ((m == 8 && d >= 23) || (m == 9 && d <= 22)) return 'Virgo â™ (Tanah)';
+    if ((m == 9 && d >= 23) || (m == 10 && d <= 22)) return 'Libra â™Ž (Udara)';
+    if ((m == 10 && d >= 23) || (m == 11 && d <= 21)) return 'Scorpio â™ (Air)';
+    if ((m == 11 && d >= 22) || (m == 12 && d <= 21)) return 'Sagittarius â™ (Api)';
+    if ((m == 12 && d >= 22) || (m == 1 && d <= 19)) return 'Capricorn â™‘ (Tanah)';
+    if ((m == 1 && d >= 20) || (m == 2 && d <= 18)) return 'Aquarius â™’ (Udara)';
+    return 'Pisces â™“ (Air)';
   }
 
   void _calculateLoveMatch() {
@@ -108,15 +108,15 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
       _hasCalculatedLove = true;
       _lovePercentage = score;
       if (score >= 90) {
-        _loveTitle = "Soulmate Sejati! 💖";
+        _loveTitle = "Soulmate Sejati";
         _loveDescription = "Koneksi batin kalian ($z1 & $z2) selaras banget! Tanpa perlu banyak kata, kalian saling mengerti perasaan satu sama lain.";
         _loveAdvice = "Saran Hubungan: Luangkan waktu ngobrol santai tanpa gadget biar chemistry kalian makin awet!";
       } else if (score >= 84) {
-        _loveTitle = "Pasangan Harmonis ✨";
+        _loveTitle = "Pasangan Harmonis";
         _loveDescription = "Perpaduan energi $z1 dan $z2 saling melengkapi dengan manis. Kadang ada beda pendapat, tapi kalian selalu bisa cari jalan tengah.";
         _loveAdvice = "Saran Hubungan: Berikan apresiasi kecil dan perhatian sederhana ke pasangan setiap hari.";
       } else {
-        _loveTitle = "Gairah Penuh Warna 🔥";
+        _loveTitle = "Gairah Penuh Warna";
         _loveDescription = "Hubungan yang seru dan gak ngebosenin antara $z1 dan $z2. Sifat kalian yang sama-sama kuat bikin dinamika asmara jadi seru!";
         _loveAdvice = "Saran Hubungan: Saat emosi lagi panas, dinginkan kepala dulu ya sebelum lanjut ngobrol.";
       }
@@ -229,7 +229,11 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                           ),
                         ),
                         child: Center(
-                          child: Text(_p1Gender == "Pria" ? "👨" : "👩", style: const TextStyle(fontSize: 32)),
+                          child: Icon(
+                            _p1Gender == "Pria" ? Icons.face : Icons.face_3,
+                            size: 32,
+                            color: _p1Gender == "Pria" ? AppColors.celestialCyan : Colors.pinkAccent,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -266,7 +270,11 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                           ),
                         ),
                         child: Center(
-                          child: Text(_p2Gender == "Pria" ? "👨" : "👩", style: const TextStyle(fontSize: 32)),
+                          child: Icon(
+                            _p2Gender == "Pria" ? Icons.face : Icons.face_3,
+                            size: 32,
+                            color: _p2Gender == "Pria" ? AppColors.celestialCyan : Colors.pinkAccent,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -330,7 +338,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                                 border: Border.all(color: _p1Gender == "Pria" ? AppColors.celestialCyan : Colors.transparent, width: 1.5),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Center(child: Text("👨 Pria", style: TextStyle(fontSize: 12, color: Colors.white))),
+                              child: const Center(child: Text("Pria", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white))),
                             ),
                           ),
                         ),
@@ -345,7 +353,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                                 border: Border.all(color: _p1Gender == "Wanita" ? Colors.pinkAccent : Colors.transparent, width: 1.5),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Center(child: Text("👩 Wanita", style: TextStyle(fontSize: 12, color: Colors.white))),
+                              child: const Center(child: Text("Wanita", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white))),
                             ),
                           ),
                         ),
@@ -402,7 +410,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                                 border: Border.all(color: _p2Gender == "Pria" ? AppColors.celestialCyan : Colors.transparent, width: 1.5),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Center(child: Text("👨 Pria", style: TextStyle(fontSize: 12, color: Colors.white))),
+                              child: const Center(child: Text("Pria", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white))),
                             ),
                           ),
                         ),
@@ -417,7 +425,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                                 border: Border.all(color: _p2Gender == "Wanita" ? Colors.pinkAccent : Colors.transparent, width: 1.5),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Center(child: Text("👩 Wanita", style: TextStyle(fontSize: 12, color: Colors.white))),
+                              child: const Center(child: Text("Wanita", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white))),
                             ),
                           ),
                         ),
@@ -533,7 +541,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             backgroundColor: AppColors.neonPurple,
-                            content: Text("✨ Notifikasi Feng Shui harian diaktifkan! Contoh notifikasi telah dikirim."),
+                            content: Text("Notifikasi Feng Shui harian diaktifkan!"),
                           ),
                         );
                       }
@@ -623,7 +631,12 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text("CARI TEMPAT KONSULTASI TATAP MUKA TERDEKAT", style: TextStyle(color: AppColors.arcaneSilver, fontWeight: FontWeight.bold, fontSize: 13)),
+                  const Expanded(
+                    child: Text(
+                      "CARI TEMPAT KONSULTASI TATAP MUKA TERDEKAT",
+                      style: TextStyle(color: AppColors.arcaneSilver, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.refresh, color: AppColors.celestialCyan, size: 20),
                     onPressed: _checkSanctuaryDistance,
@@ -751,7 +764,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                   ),
                   child: const Row(
                     children: [
-                      Text("✨", style: TextStyle(fontSize: 22)),
+                      Icon(Icons.auto_awesome, color: AppColors.celestialCyan, size: 22),
                       SizedBox(width: 10),
                       Expanded(
                         child: Text(
