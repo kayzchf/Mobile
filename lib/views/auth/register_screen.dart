@@ -17,12 +17,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passwordController = TextEditingController();
   final _birthDateController = TextEditingController();
 
-  String _selectedTimezone = 'WIB';
-  String _selectedGender = 'female'; // 'male' or 'female'
+  String _selectedGender = 'female';
   bool _isLoading = false;
   bool _obscurePassword = true;
-
-  final List<String> _timezones = ['WIB', 'WITA', 'London (GMT)'];
 
   @override
   void dispose() {
@@ -55,7 +52,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
 
     if (picked != null) {
-      final formatted = "${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
+      final formatted =
+          "${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
       setState(() {
         _birthDateController.text = formatted;
       });
@@ -72,7 +70,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       email: _emailController.text,
       password: _passwordController.text,
       birthDate: _birthDateController.text,
-      timezonePref: _selectedTimezone,
       avatarGender: _selectedGender,
     );
 
@@ -134,16 +131,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 6),
                 Center(
                   child: Text(
-                    "Tuliskan takdirmu dan temukan jalan spiritualmu",
+                    "Buat profil personalmu untuk menyimpan riwayat dan jadwal sesi",
                     style: Theme.of(context).textTheme.bodyMedium,
                     textAlign: TextAlign.center,
                   ),
                 ),
                 const SizedBox(height: 28),
 
-                // Gender Selection (👨 Cowok / 👩 Cewek)
                 const Text(
-                  "Pilih Karakter Avatar / Gender:",
+                  "Pilih Karakter Avatar:",
                   style: TextStyle(color: AppColors.shimmerSilver, fontSize: 13, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 10),
@@ -172,7 +168,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             children: [
                               Text("👩", style: TextStyle(fontSize: 28)),
                               SizedBox(height: 4),
-                              Text("Wanita / Cewek", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                              Text("Wanita / Cewek",
+                                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -202,7 +199,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             children: [
                               Text("👨", style: TextStyle(fontSize: 28)),
                               SizedBox(height: 4),
-                              Text("Pria / Cowok", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                              Text("Pria / Cowok",
+                                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -212,7 +210,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // Username
                 TextFormField(
                   controller: _usernameController,
                   decoration: const InputDecoration(
@@ -223,7 +220,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Email
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
@@ -239,12 +235,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Password
                 TextFormField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
                   decoration: InputDecoration(
-                    labelText: "Kata Sandi (Enkripsi SHA-256)",
+                    labelText: "Kata Sandi (Minimal 6 Karakter)",
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       icon: Icon(
@@ -262,42 +257,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Tanggal Lahir (Birth Date)
                 TextFormField(
                   controller: _birthDateController,
                   readOnly: true,
                   onTap: _selectBirthDate,
                   decoration: const InputDecoration(
-                    labelText: "Tanggal Lahir (Untuk Zodiak & Kosmis)",
+                    labelText: "Tanggal Lahir (Untuk Profil Zodiak)",
                     prefixIcon: Icon(Icons.cake_outlined),
                     suffixIcon: Icon(Icons.calendar_month, color: AppColors.brightLavender),
                     hintText: "Pilih tanggal lahir",
                   ),
                   validator: (v) => (v == null || v.trim().isEmpty) ? "Pilih tanggal lahir Anda" : null,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 32),
 
-                // Wilayah / Timezone
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedTimezone,
-                  dropdownColor: AppColors.cardSurface,
-                  decoration: const InputDecoration(
-                    labelText: "Zona Waktu Domisili Anda",
-                    prefixIcon: Icon(Icons.access_time_outlined),
-                  ),
-                  items: _timezones.map((tz) {
-                    return DropdownMenuItem(
-                      value: tz,
-                      child: Text(tz, style: const TextStyle(color: Colors.white)),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedTimezone = val);
-                  },
-                ),
-                const SizedBox(height: 36),
-
-                // Register Button
                 ElevatedButton(
                   onPressed: _isLoading ? null : _handleRegister,
                   style: ElevatedButton.styleFrom(

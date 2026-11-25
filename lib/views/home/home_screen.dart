@@ -1,11 +1,11 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../constants/app_colors.dart';
 import '../../models/tarot_card.dart';
 import '../../services/db_helper.dart';
 import '../../services/sensor_service.dart';
 import '../../services/auth_service.dart';
-import '../../services/biometric_service.dart';
 import '../auth/login_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -31,9 +31,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   bool _isEncyclopediaExpanded = false;
 
-  String? _rememberedUsername;
-  int? _rememberedUserId;
-
   @override
   void initState() {
     super.initState();
@@ -44,13 +41,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
 
     _loadCards();
-    _checkRememberedAccount();
     AuthService.instance.addListener(_onAuthChanged);
     _startSensors();
   }
 
   void _onAuthChanged() {
-    _checkRememberedAccount();
     if (mounted) setState(() {});
   }
 
@@ -61,17 +56,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (_isSensorsActive) _startSensors();
     } else {
       _stopSensors();
-    }
-  }
-
-  Future<void> _checkRememberedAccount() async {
-    final username = await AuthService.instance.getLastUsername();
-    final uid = await AuthService.instance.getLastSessionUserId();
-    if (mounted) {
-      setState(() {
-        _rememberedUsername = username;
-        _rememberedUserId = uid;
-      });
     }
   }
 
@@ -169,38 +153,259 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     });
   }
 
-  Future<void> _quickFingerprintLogin() async {
-    await _checkRememberedAccount();
-    if (_rememberedUserId == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.warningOrange,
-            content: Text("Belum ada akun tersimpan di HP ini. Silakan daftar atau masuk dulu ya!"),
-          ),
-        );
-      }
-      if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      return;
-    }
+  List<TarotCard> _spreadCards = [];
 
-    final res = await BiometricService.instance.authenticateWithFingerprint();
-    if (res['success'] == true) {
-      await AuthService.instance.loginWithBiometrics(_rememberedUserId!);
-      setState(() {});
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.successEmerald,
-          content: Text("✨ Sidik jari terverifikasi! Masuk sebagai ${_rememberedUsername ?? 'Sahabat'}."),
+  void _drawThreeCardSpread() {
+    if (_allCards.length < 3) return;
+    final shuffled = List<TarotCard>.from(_allCards)..shuffle(Random());
+    setState(() {
+      _spreadCards = shuffled.take(3).toList();
+    });
+  }
+
+  void _shareCardReflection(TarotCard card) {
+    final shareText =
+        "✨ Refleksi Kartu Harian ARCANOVA\n"
+        "🃏 ${card.name} (${card.element})\n"
+        "💬 \"${card.affirmation}\"\n"
+        "🔮 Makna: ${card.uprightMeaning}\n"
+        "— Jelajahi kartu tarot harian gratis tanpa login di ARCANOVA.";
+    _showSharePreviewSheet(
+      title: "Bagikan Refleksi Kartu",
+      previewText: shareText,
+    );
+  }
+
+  void _shareSpreadReflection(List<TarotCard> cards) {
+    if (cards.length < 3) return;
+    final shareText =
+        "✨ Spread 3-Kartu ARCANOVA (Past · Present · Future)\n"
+        "1) Masa Lalu: ${cards[0].name} — ${cards[0].affirmation}\n"
+        "2) Saat Ini: ${cards[1].name} — ${cards[1].affirmation}\n"
+        "3) Arah Ke Depan: ${cards[2].name} — ${cards[2].affirmation}\n"
+        "— Refleksi diri aman & gratis tanpa login di ARCANOVA.";
+    _showSharePreviewSheet(
+      title: "Bagikan Hasil Spread 3-Kartu",
+      previewText: shareText,
+    );
+  }
+
+  void _showSharePreviewSheet({required String title, required String previewText}) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.all(22),
+        decoration: const BoxDecoration(
+          color: AppColors.cardSurface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          boxShadow: [BoxShadow(color: AppColors.mysticViolet, blurRadius: 20)],
         ),
-      );
-    } else {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(backgroundColor: AppColors.errorCrimson, content: Text(res['message'] ?? "Sidik jari gagal.")),
-      );
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: const TextStyle(color: AppColors.arcaneSilver, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              "Hanya afirmasi kartu umum yang dibagikan — isi curhat pribadimu tetap aman.",
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.voidBlack.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.celestialCyan.withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                previewText,
+                style: const TextStyle(color: AppColors.textPrimary, fontSize: 12, height: 1.45),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: previewText));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    backgroundColor: AppColors.successEmerald,
+                    content: Text("✨ Refleksi kartu disalin dan siap dibagikan!"),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.share_outlined, size: 18),
+              label: const Text("Salin & Bagikan Refleksi"),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.neonPurple,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showThreeCardSpreadModal() {
+    if (_spreadCards.length < 3) {
+      _drawThreeCardSpread();
     }
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final labels = ['Masa Lalu (Past)', 'Saat Ini (Present)', 'Arah Ke Depan (Future)'];
+          final accents = [AppColors.brightLavender, AppColors.celestialCyan, AppColors.successEmerald];
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.85,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            decoration: const BoxDecoration(
+              color: AppColors.cardSurface,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+              boxShadow: [BoxShadow(color: AppColors.mysticViolet, blurRadius: 20)],
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 48,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "SPREAD 3-KARTU REFLEKSI",
+                          style: TextStyle(
+                            color: AppColors.arcaneSilver,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
+                        Text(
+                          "Past • Present • Future (22 Major Arcana)",
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.refresh, color: AppColors.celestialCyan),
+                      tooltip: "Kocok Ulang 3 Kartu",
+                      onPressed: () {
+                        _drawThreeCardSpread();
+                        setModalState(() {});
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: _spreadCards.length,
+                    itemBuilder: (_, idx) {
+                      final c = _spreadCards[idx];
+                      final accent = accents[idx % accents.length];
+                      return InkWell(
+                        onTap: () => _showCardDetailModal(c),
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardSurfaceLight.withValues(alpha: 0.75),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: accent.withValues(alpha: 0.45)),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 64,
+                                height: 86,
+                                clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(
+                                  color: AppColors.voidBlack,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: buildTarotImage(c, width: 64, height: 86, fallbackFontSize: 28),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      labels[idx],
+                                      style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      c.name,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      c.uprightMeaning,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, height: 1.35),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _shareSpreadReflection(_spreadCards);
+                  },
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text("Bagikan Hasil Spread"),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.neonPurple,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget buildTarotImage(
@@ -434,40 +639,24 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   ),
                   if (user == null) ...[
                     const SizedBox(width: 6),
-                    InkWell(
-                      onTap: _quickFingerprintLogin,
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.cardSurfaceLight,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: AppColors.celestialCyan,
-                          ),
-                        ),
-                        child: const Icon(
-                          Icons.fingerprint,
-                          size: 20,
-                          color: AppColors.celestialCyan,
-                        ),
-                      ),
-                    ),
-                    TextButton(
+                    OutlinedButton(
                       onPressed: () => Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => const LoginScreen(),
                         ),
                       ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        side: BorderSide(color: AppColors.celestialCyan.withValues(alpha: 0.6)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
                       child: const Text(
                         "Masuk",
                         style: TextStyle(
                           color: AppColors.arcaneSilver,
-                          fontSize: 11,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
@@ -650,6 +839,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                           ],
                                         ),
                                       ),
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        onPressed: () => _shareCardReflection(_dailyCard!),
+                                        icon: const Icon(Icons.share_outlined, size: 15, color: AppColors.celestialCyan),
+                                        label: const Text(
+                                          "Bagikan Refleksi",
+                                          style: TextStyle(color: AppColors.celestialCyan, fontSize: 12),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                          side: BorderSide(color: AppColors.celestialCyan.withValues(alpha: 0.45)),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                        ),
+                                      ),
                                     ],
                                   ),
                           ),
@@ -661,7 +864,72 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               ),
             ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            const SliverToBoxAdapter(child: SizedBox(height: 18)),
+
+            // F-06: Spread 3-Kartu Refleksi (Past · Present · Future)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                child: InkWell(
+                  onTap: _showThreeCardSpreadModal,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          AppColors.astralIndigo,
+                          AppColors.neonPurple.withValues(alpha: 0.35),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppColors.celestialCyan.withValues(alpha: 0.45),
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.voidBlack.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.style_outlined, color: AppColors.brightLavender, size: 22),
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Tarik Spread 3-Kartu",
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                "Refleksi Masa Lalu, Saat Ini & Arah Ke Depan",
+                                style: TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.arrow_forward_ios_rounded, color: AppColors.celestialCyan, size: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
 
             // Encyclopedia Entry Button (Progressive Disclosure)
             SliverToBoxAdapter(

@@ -5,8 +5,6 @@ import 'package:path/path.dart';
 import '../models/user_model.dart';
 import '../models/booking_model.dart';
 import '../models/tarot_card.dart';
-import '../models/blockchain_block.dart';
-import '../models/feedback_model.dart';
 import '../constants/tarot_data.dart';
 import 'timezone_service.dart';
 import 'online_cloud_service.dart';
@@ -20,7 +18,7 @@ class DatabaseHelper {
   Future<Database?> get database async {
     try {
       if (_database != null) return _database!;
-      _database = await _initDB('arcanova_master_v4.db');
+      _database = await _initDB('arcanova_master_v5.db');
       return _database!;
     } catch (_) {
       return null;
@@ -42,7 +40,7 @@ class DatabaseHelper {
   }
 
   Future<void> _createDB(Database db, int version) async {
-    // 1. Users Table (with role and currency_pref)
+    // 1. Users Table
     await db.execute('''
       CREATE TABLE users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,12 +48,11 @@ class DatabaseHelper {
         email TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         birth_date TEXT NOT NULL,
-        timezone_pref TEXT NOT NULL,
+        timezone_pref TEXT NOT NULL DEFAULT 'WIB',
         avatar_url TEXT,
         avatar_gender TEXT NOT NULL DEFAULT 'male',
         role TEXT NOT NULL DEFAULT 'client',
         currency_pref TEXT NOT NULL DEFAULT 'IDR',
-        biometric_enabled INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL
       )
     ''');
@@ -90,9 +87,9 @@ class DatabaseHelper {
         sessions_count INTEGER NOT NULL,
         session_date TEXT NOT NULL,
         session_time_wib TEXT NOT NULL,
-        user_timezone TEXT NOT NULL,
+        user_timezone TEXT NOT NULL DEFAULT 'WIB',
         total_price REAL NOT NULL,
-        currency_used TEXT NOT NULL,
+        currency_used TEXT NOT NULL DEFAULT 'IDR',
         payment_status TEXT NOT NULL,
         qris_reference TEXT NOT NULL,
         reminder_minutes INTEGER NOT NULL DEFAULT 10,
@@ -101,7 +98,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // 4. Live Reader Chats (WhatsApp Style)
+    // 4. Live Reader Chats (Ephemeral H+3 Purge)
     await db.execute('''
       CREATE TABLE live_reader_chats (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,32 +107,6 @@ class DatabaseHelper {
         message TEXT NOT NULL,
         timestamp TEXT NOT NULL,
         session_date TEXT NOT NULL
-      )
-    ''');
-
-    // 5. Blockchain Ledger Table
-    await db.execute('''
-      CREATE TABLE blockchain_ledger (
-        block_index INTEGER PRIMARY KEY,
-        timestamp INTEGER NOT NULL,
-        session_data TEXT NOT NULL,
-        previous_hash TEXT NOT NULL,
-        nonce INTEGER NOT NULL,
-        hash TEXT NOT NULL
-      )
-    ''');
-
-    // 6. Course Feedback Table
-    await db.execute('''
-      CREATE TABLE course_feedback (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER,
-        student_name TEXT NOT NULL,
-        nim TEXT NOT NULL,
-        kesan TEXT NOT NULL,
-        saran TEXT NOT NULL,
-        rating_stars INTEGER NOT NULL,
-        submitted_at TEXT NOT NULL
       )
     ''');
 
@@ -159,7 +130,6 @@ class DatabaseHelper {
       'avatar_gender': 'male',
       'role': 'reader',
       'currency_pref': 'IDR',
-      'biometric_enabled': 1,
       'created_at': DateTime.now().toIso8601String(),
     });
 
@@ -183,7 +153,6 @@ class DatabaseHelper {
           'avatar_gender': 'male',
           'role': 'reader',
           'currency_pref': 'IDR',
-          'biometric_enabled': 1,
           'created_at': DateTime.now().toIso8601String(),
         });
       } else {
@@ -254,17 +223,6 @@ class DatabaseHelper {
     return await db.delete('users', where: 'id = ?', whereArgs: [userId]);
   }
 
-  Future<int> updateUserBiometric(int userId, bool enabled) async {
-    final db = await database;
-    if (db == null) return 1;
-    return await db.update(
-      'users',
-      {'biometric_enabled': enabled ? 1 : 0},
-      where: 'id = ?',
-      whereArgs: [userId],
-    );
-  }
-
   // --- BOOKING OPERATIONS ---
   Future<int> insertBooking(BookingModel booking) async {
     final db = await database;
@@ -284,7 +242,6 @@ class DatabaseHelper {
     return maps.map((e) => BookingModel.fromMap(e)).toList();
   }
 
-  // Alias for backward-compatibility
   Future<List<BookingModel>> getUserBookings(int userId) => getBookingsByUser(userId);
 
   Future<List<BookingModel>> getAllBookedSessions() async {
@@ -307,8 +264,8 @@ class DatabaseHelper {
         final maps = await db.query(
           'bookings',
           columns: ['session_time_wib', 'sessions_count'],
-          where: 'session_date = ? AND payment_status != ?',
-          whereArgs: [date, 'CANCELLED'],
+          where: "session_date = ? AND payment_status NOT IN ('CANCELLED', 'EXPIRED')",
+          whereArgs: [date],
         );
         for (final row in maps) {
           final start = row['session_time_wib'] as String;
@@ -319,7 +276,6 @@ class DatabaseHelper {
       }
     } catch (_) {}
 
-    // Also include slots from PostgreSQL cloud
     try {
       final cloudSlots = await OnlineCloudService.instance.fetchBookedSlotsForDate(date);
       for (final slot in cloudSlots) {
@@ -341,7 +297,7 @@ class DatabaseHelper {
     );
   }
 
-  // --- LIVE READER CHATS (POV READER & WHATSAPP STYLE) ---
+  // --- LIVE READER CHATS ---
   Future<int> insertReaderChat({
     required String bookingId,
     required String sender,
@@ -360,7 +316,6 @@ class DatabaseHelper {
       });
     }
 
-    // Sync to PostgreSQL cloud for real-time emulator <-> physical phone chatting
     OnlineCloudService.instance.sendLiveChatMessage(
       bookingId: bookingId,
       sender: sender,
@@ -399,28 +354,32 @@ class DatabaseHelper {
   }
 
   Future<bool> isChatInitiatedByReader(String bookingId) async {
+    final count = await getReaderMessageCount(bookingId);
+    return count > 0;
+  }
+
+  /// Dynamic count of messages sent by the Tarot Reader for a booking.
+  Future<int> getReaderMessageCount(String bookingId) async {
     try {
       await syncCloudChats(bookingId);
       final db = await database;
       if (db != null) {
-        final maps = await db.query(
-          'live_reader_chats',
-          where: 'booking_id = ? AND sender = ?',
-          whereArgs: [bookingId, 'reader'],
-          limit: 1,
+        final result = await db.rawQuery(
+          'SELECT COUNT(*) AS cnt FROM live_reader_chats WHERE booking_id = ? AND sender = ?',
+          [bookingId, 'reader'],
         );
-        if (maps.isNotEmpty) return true;
+        if (result.isNotEmpty) {
+          return (result.first['cnt'] as int?) ?? 0;
+        }
       }
     } catch (_) {}
-    return false;
+    return 0;
   }
 
   Future<List<Map<String, dynamic>>> getReaderChats(String bookingId) async {
     final db = await database;
     if (db == null) return [];
-    // Auto cleanup chats older than H+3 (3 days)
     await cleanupExpiredChatsH3();
-    // Sync any new messages from cloud first
     await syncCloudChats(bookingId);
 
     return await db.query(
@@ -431,7 +390,6 @@ class DatabaseHelper {
     );
   }
 
-  // Get active distinct roomchats for Tarot Reader
   Future<List<Map<String, dynamic>>> getActiveReaderSessions() async {
     final db = await database;
     if (db == null) return [];
@@ -453,7 +411,8 @@ class DatabaseHelper {
     if (db == null) return 0;
 
     final cutoffDate = DateTime.now().subtract(const Duration(days: 3));
-    final cutoffStr = "${cutoffDate.year}-${cutoffDate.month.toString().padLeft(2, '0')}-${cutoffDate.day.toString().padLeft(2, '0')}";
+    final cutoffStr =
+        "${cutoffDate.year}-${cutoffDate.month.toString().padLeft(2, '0')}-${cutoffDate.day.toString().padLeft(2, '0')}";
 
     return await db.delete(
       'live_reader_chats',
@@ -492,55 +451,5 @@ class DatabaseHelper {
     } catch (_) {
       return TarotDeckData.majorArcanaCards;
     }
-  }
-
-  // --- BLOCKCHAIN OPERATIONS ---
-  Future<int> insertBlock(BlockchainBlock block) async {
-    final db = await database;
-    if (db == null) return 1;
-    return await db.insert('blockchain_ledger', block.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  Future<List<BlockchainBlock>> getAllBlocks() async {
-    final db = await database;
-    if (db == null) return [];
-    final maps = await db.query('blockchain_ledger', orderBy: 'block_index ASC');
-    return maps.map((e) => BlockchainBlock.fromMap(e)).toList();
-  }
-
-  // --- FEEDBACK OPERATIONS ---
-  Future<int> insertFeedback(CourseFeedbackModel feedback) async {
-    final db = await database;
-    if (db == null) return 1;
-    return await db.insert('course_feedback', feedback.toMap());
-  }
-
-  Future<List<CourseFeedbackModel>> getAllFeedback() async {
-    final db = await database;
-    if (db == null) return [];
-    final maps = await db.query('course_feedback', orderBy: 'submitted_at DESC');
-    return maps.map((e) => CourseFeedbackModel.fromMap(e)).toList();
-  }
-
-  Future<List<CourseFeedbackModel>> getFeedbackByUser(int userId) async {
-    final db = await database;
-    if (db == null) return [];
-    final maps = await db.query(
-      'course_feedback',
-      where: 'user_id = ?',
-      whereArgs: [userId],
-      orderBy: 'submitted_at DESC',
-    );
-    return maps.map((e) => CourseFeedbackModel.fromMap(e)).toList();
-  }
-
-  Future<int> deleteFeedback(int id) async {
-    final db = await database;
-    if (db == null) return 1;
-    return await db.delete(
-      'course_feedback',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 }

@@ -8,8 +8,7 @@ class UserModel {
   final String avatarUrl;
   final String avatarGender; // 'male' or 'female'
   final String role; // 'client' or 'reader'
-  final String currencyPref; // 'IDR', 'USD', 'GBP'
-  final bool biometricEnabled;
+  final String currencyPref; // 'IDR'
   final String createdAt;
 
   UserModel({
@@ -18,12 +17,11 @@ class UserModel {
     required this.email,
     required this.passwordHash,
     required this.birthDate,
-    required this.timezonePref,
+    this.timezonePref = 'WIB',
     this.avatarUrl = '',
     this.avatarGender = 'male',
     this.role = 'client',
     this.currencyPref = 'IDR',
-    this.biometricEnabled = true,
     String? createdAt,
   }) : createdAt = createdAt ?? DateTime.now().toIso8601String();
 
@@ -46,7 +44,6 @@ class UserModel {
       'avatar_gender': avatarGender,
       'role': role,
       'currency_pref': currencyPref,
-      'biometric_enabled': biometricEnabled ? 1 : 0,
       'created_at': createdAt,
     };
   }
@@ -63,7 +60,6 @@ class UserModel {
       avatarGender: map['avatar_gender'] as String? ?? 'male',
       role: map['role'] as String? ?? 'client',
       currencyPref: map['currency_pref'] as String? ?? 'IDR',
-      biometricEnabled: (map['biometric_enabled'] as int?) != 0,
       createdAt: map['created_at'] as String?,
     );
   }
@@ -79,7 +75,6 @@ class UserModel {
     String? avatarGender,
     String? role,
     String? currencyPref,
-    bool? biometricEnabled,
     String? createdAt,
   }) {
     return UserModel(
@@ -93,7 +88,6 @@ class UserModel {
       avatarGender: avatarGender ?? this.avatarGender,
       role: role ?? this.role,
       currencyPref: currencyPref ?? this.currencyPref,
-      biometricEnabled: biometricEnabled ?? this.biometricEnabled,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -118,9 +112,7 @@ class UserModel {
         if ((month == 1 && day >= 20) || (month == 2 && day <= 18)) return 'Aquarius ♒';
         return 'Pisces ♓';
       }
-      return 'Misteri Jiwa ✨';
-    } catch (_) {
-      return 'Misteri Jiwa ✨';
-    }
+    } catch (_) {}
+    return 'Mystic Soul ✨';
   }
 }

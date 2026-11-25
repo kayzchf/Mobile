@@ -1,40 +1,83 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
 import '../../services/db_helper.dart';
-import '../../services/timezone_service.dart';
 import '../../services/online_cloud_service.dart';
+import '../../services/timezone_service.dart';
 import 'session_waiting_screen.dart';
 
 class PaymentScreen extends StatefulWidget {
   final BookingModel booking;
+  final int initialCountdownSeconds;
 
-  const PaymentScreen({super.key, required this.booking});
+  const PaymentScreen({
+    super.key,
+    required this.booking,
+    this.initialCountdownSeconds = 15 * 60,
+  });
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
-  int _secondsRemaining = 15 * 60; // 15 minutes
+  late int _remainingSeconds;
   Timer? _timer;
-  bool _isUpdating = false;
+  bool _isChecking = false;
+  bool _isExpired = false;
+  late BookingModel _currentBooking;
 
   @override
   void initState() {
     super.initState();
-    _startCountdown();
+    _currentBooking = widget.booking;
+    _remainingSeconds = widget.initialCountdownSeconds;
+    _isExpired = _remainingSeconds <= 0;
+    if (!_isExpired) {
+      _startTimer();
+    }
   }
 
-  void _startCountdown() {
+  void _startTimer() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_secondsRemaining > 0) {
-        setState(() => _secondsRemaining--);
+      if (_remainingSeconds > 0) {
+        if (mounted) {
+          setState(() => _remainingSeconds--);
+        }
       } else {
-        _timer?.cancel();
+        timer.cancel();
+        _handleTimeoutExpired();
       }
     });
+  }
+
+  Future<void> _handleTimeoutExpired() async {
+    if (!mounted) return;
+    setState(() => _isExpired = true);
+    await DatabaseHelper.instance.updateBookingPaymentStatus(_currentBooking.id, 'EXPIRED');
+  }
+
+  void _regenerateInvoice() {
+    final refreshedId = "ARC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}";
+    setState(() {
+      _currentBooking = _currentBooking.copyWith(
+        id: refreshedId,
+        paymentStatus: 'PENDING_PAYMENT',
+        qrisReference: "SANDBOX-QRIS-$refreshedId",
+      );
+      _remainingSeconds = widget.initialCountdownSeconds > 0 ? widget.initialCountdownSeconds : 15 * 60;
+      _isExpired = false;
+    });
+    _startTimer();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: AppColors.mysticViolet,
+        content: Text("Tagihan simulasi baru dibuat. Timer 15 menit dimulai ulang."),
+      ),
+    );
   }
 
   @override
@@ -43,251 +86,338 @@ class _PaymentScreenState extends State<PaymentScreen> {
     super.dispose();
   }
 
-  String get _formattedTime {
-    final minutes = (_secondsRemaining ~/ 60).toString().padLeft(2, '0');
-    final seconds = (_secondsRemaining % 60).toString().padLeft(2, '0');
-    return "$minutes:$seconds";
+  String _formatTimer(int totalSeconds) {
+    final m = totalSeconds ~/ 60;
+    final s = totalSeconds % 60;
+    return "${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}";
   }
 
-  Future<void> _handleUpdatePaymentStatus() async {
-    setState(() => _isUpdating = true);
+  Future<void> _confirmSimulationPayment() async {
+    if (_isExpired || _isChecking) return;
+    setState(() => _isChecking = true);
 
-    try {
-      // 1. Save / Update booking to database as CONFIRMED
-      final confirmedBooking = widget.booking.copyWith(paymentStatus: 'CONFIRMED');
-      await DatabaseHelper.instance.insertBooking(confirmedBooking);
+    await Future.delayed(const Duration(milliseconds: 500));
 
-      // Sync to Cloud PostgreSQL database
-      OnlineCloudService.instance.syncBookingToCloud(confirmedBooking);
+    final confirmedBooking = _currentBooking.copyWith(paymentStatus: 'CONFIRMED');
+    await DatabaseHelper.instance.insertBooking(confirmedBooking);
+    OnlineCloudService.instance.syncBookingToCloud(confirmedBooking);
 
-      await Future.delayed(const Duration(milliseconds: 600));
+    if (!mounted) return;
+    setState(() => _isChecking = false);
 
-      if (!mounted) return;
-      setState(() => _isUpdating = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: AppColors.successEmerald,
+        content: Text("✨ Simulasi pembayaran terkonfirmasi! Jadwal sesi malammu sudah dikunci."),
+      ),
+    );
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.successEmerald,
-          content: Text("✨ Hore! Pembayaran berhasil dikonfirmasi. Sesi kamu sudah terjadwal."),
-        ),
-      );
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SessionWaitingScreen(booking: confirmedBooking),
+      ),
+    );
+  }
 
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => SessionWaitingScreen(booking: confirmedBooking),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isUpdating = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.errorCrimson,
-          content: Text("Gagal perbarui pembayaran: $e"),
-        ),
-      );
+  /// Deterministic QR-like finder & data grid driven by the actual booking reference.
+  List<bool> _buildMatrixPattern(String seed) {
+    const size = 11;
+    final hash = seed.codeUnits.fold<int>(17, (acc, c) => (acc * 31 + c) & 0x7fffffff);
+    final cells = List<bool>.filled(size * size, false);
+
+    void drawFinder(int top, int left) {
+      for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+          final isBorder = r == 0 || r == 2 || c == 0 || c == 2;
+          final isCenter = r == 1 && c == 1;
+          cells[(top + r) * size + (left + c)] = isBorder || isCenter;
+        }
+      }
     }
+
+    drawFinder(0, 0);
+    drawFinder(0, size - 3);
+    drawFinder(size - 3, 0);
+
+    for (int r = 0; r < size; r++) {
+      for (int c = 0; c < size; c++) {
+        final inTopLeft = r < 4 && c < 4;
+        final inTopRight = r < 4 && c >= size - 4;
+        final inBottomLeft = r >= size - 4 && c < 4;
+        if (inTopLeft || inTopRight || inBottomLeft) continue;
+        final bit = ((hash >> ((r * size + c) % 24)) ^ (r * 7 + c * 13)) & 1;
+        cells[r * size + c] = bit == 1;
+      }
+    }
+    return cells;
   }
 
   @override
   Widget build(BuildContext context) {
-    // Only display the specific booked time in user's chosen timezone (clean & no WIT!)
-    final formattedUserTime = TimezoneService.instance.formatForUserTimezone(
-      widget.booking.sessionTimeWib,
-      widget.booking.userTimezone,
+    final totalStr = formatIdr(_currentBooking.totalPrice);
+    final timeRangeWib = TimezoneService.instance.calculateTimeRangeWib(
+      startWib: _currentBooking.sessionTimeWib,
+      durationMinutesPerSession: _currentBooking.durationMinutes,
+      sessionsCount: _currentBooking.sessionsCount,
     );
+    final matrix = _buildMatrixPattern(_currentBooking.id);
 
     return Scaffold(
       backgroundColor: AppColors.voidBlack,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text("PEMBAYARAN QRIS", style: TextStyle(color: AppColors.arcaneSilver, letterSpacing: 1.5, fontSize: 17)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: AppColors.brightLavender),
           onPressed: () => Navigator.pop(context),
         ),
+        title: Text(
+          "CHECKOUT QRIS",
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: AppColors.arcaneSilver,
+                letterSpacing: 1.5,
+                fontSize: 17,
+              ),
+        ),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Expiry countdown
+              // Timer / Expiry Banner
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
-                  color: AppColors.warningOrange.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.warningOrange.withValues(alpha: 0.5)),
+                  color: _isExpired
+                      ? AppColors.errorCrimson.withValues(alpha: 0.16)
+                      : AppColors.warningOrange.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: _isExpired ? AppColors.errorCrimson : AppColors.warningOrange,
+                  ),
                 ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Icon(Icons.timer_outlined, color: AppColors.warningOrange, size: 18),
-                    const SizedBox(width: 8),
+                    Row(
+                      children: [
+                        Icon(
+                          _isExpired ? Icons.timer_off_outlined : Icons.timer_outlined,
+                          color: _isExpired ? AppColors.errorCrimson : AppColors.warningOrange,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _isExpired ? "Status: EXPIRED" : "Batas Waktu Bayar",
+                          style: TextStyle(
+                            color: _isExpired ? AppColors.errorCrimson : AppColors.warningOrange,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
                     Text(
-                      "Selesaikan dalam: $_formattedTime",
-                      style: const TextStyle(color: AppColors.warningOrange, fontWeight: FontWeight.bold, fontSize: 13),
+                      _isExpired ? "00:00" : _formatTimer(_remainingSeconds),
+                      style: TextStyle(
+                        color: _isExpired ? AppColors.errorCrimson : AppColors.warningOrange,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        letterSpacing: 1.2,
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
 
-              // QRIS Card Container
+              // Sandbox QRIS Card
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.neonPurple.withValues(alpha: 0.4),
-                      blurRadius: 25,
-                      spreadRadius: 2,
-                    ),
-                  ],
+                  color: AppColors.cardSurface,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.45)),
                 ),
                 child: Column(
                   children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.celestialCyan.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.celestialCyan.withValues(alpha: 0.5)),
+                      ),
+                      child: const Text(
+                        "SIMULASI QRIS (SANDBOX DEMO)",
+                        style: TextStyle(
+                          color: AppColors.celestialCyan,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      "ARCANOVA TAROT",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      "Ref: ${_currentBooking.id}",
+                      style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Clean QR Code Payload Frame
+                    Opacity(
+                      opacity: _isExpired ? 0.35 : 1.0,
+                      child: Container(
+                        width: 196,
+                        height: 196,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: GridView.builder(
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: matrix.length,
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 11,
+                            crossAxisSpacing: 1.5,
+                            mainAxisSpacing: 1.5,
+                          ),
+                          itemBuilder: (_, idx) => Container(
+                            decoration: BoxDecoration(
+                              color: matrix[idx] ? const Color(0xFF090A15) : Colors.white,
+                              borderRadius: BorderRadius.circular(1.5),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: _currentBooking.id));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            backgroundColor: AppColors.mysticViolet,
+                            content: Text("Kode transaksi simulasi disalin."),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy, size: 14, color: AppColors.shimmerSilver),
+                      label: const Text(
+                        "Salin Kode Transaksi",
+                        style: TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Order Summary Card
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+                ),
+                child: Column(
+                  children: [
+                    _summaryRow("Paket Layanan", _currentBooking.serviceTitle),
+                    _summaryRow("Tanggal Sesi", _currentBooking.sessionDate),
+                    _summaryRow("Jadwal", timeRangeWib),
+                    _summaryRow("Jumlah Sesi", "${_currentBooking.sessionsCount} Sesi"),
+                    const Divider(color: Colors.white12, height: 20),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          "QRIS",
-                          style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 24, letterSpacing: 1.5),
+                          "Total Tagihan (IDR)",
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade700,
-                            borderRadius: BorderRadius.circular(6),
+                        Text(
+                          totalStr,
+                          style: const TextStyle(
+                            color: AppColors.celestialCyan,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 18,
                           ),
-                          child: const Text("GPN", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      "ARCANOVA SANCTUARY",
-                      style: TextStyle(color: Colors.black87, fontWeight: FontWeight.bold, fontSize: 14),
-                    ),
-                    const Text(
-                      "NMID: ID1020268899017 • Malioboro, YK",
-                      style: TextStyle(color: Colors.black54, fontSize: 11),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Static QR Simulation Matrix
-                    Container(
-                      width: 190,
-                      height: 190,
-                      decoration: BoxDecoration(
-                        color: Colors.black,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300, width: 2),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          GridView.builder(
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: 64,
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 8,
-                              crossAxisSpacing: 3,
-                              mainAxisSpacing: 3,
-                            ),
-                            padding: const EdgeInsets.all(8),
-                            itemBuilder: (context, index) {
-                              final isCorner = index == 0 || index == 7 || index == 56 || index == 63;
-                              final isDot = (index * 7 + 3) % 2 == 0;
-                              return Container(
-                                color: isCorner
-                                    ? Colors.cyanAccent
-                                    : (isDot ? Colors.white : Colors.black),
-                              );
-                            },
-                          ),
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: const BoxDecoration(
-                              color: Colors.black,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Text("🔮", style: TextStyle(fontSize: 20)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      "Scan pakai BCA, Mandiri, GoPay, OVO, ShopeePay, dll",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.black54, fontSize: 11),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 20),
 
-              // Booking Details / Nota
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: AppColors.cardSurface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.35)),
+              if (_isExpired) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.errorCrimson.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.errorCrimson.withValues(alpha: 0.5)),
+                  ),
+                  child: const Text(
+                    "Waktu pembayaran 15 menit telah habis. Silakan buat tagihan simulasi baru agar slot tetap aman.",
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.errorCrimson, fontSize: 12, height: 1.4),
+                  ),
                 ),
-                child: Column(
-                  children: [
-                    _buildRowDetail("Kode Pesanan", widget.booking.id),
-                    _buildRowDetail("Layanan", widget.booking.serviceTitle),
-                    _buildRowDetail("Sesi", "${widget.booking.sessionsCount} Sesi (${widget.booking.durationMinutes} mnt/sesi)"),
-                    _buildRowDetail("Tanggal", widget.booking.sessionDate),
-                    // Only show the specific booked time in user's timezone!
-                    _buildRowDetail("Jam Sesi", formattedUserTime),
-                    _buildRowDetail("Pengingat", "${widget.booking.reminderMinutes} Menit Sebelum"),
-                    const Divider(color: Colors.white10, height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text("Total Tagihan", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                        Text(
-                          "${widget.booking.currencyUsed} ${widget.booking.totalPrice.toStringAsFixed(widget.booking.currencyUsed == 'IDR' ? 0 : 2)}",
-                          style: const TextStyle(color: AppColors.arcaneSilver, fontWeight: FontWeight.bold, fontSize: 18),
-                        ),
-                      ],
-                    ),
-                  ],
+                ElevatedButton.icon(
+                  onPressed: _regenerateInvoice,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text("Buat Tagihan Ulang"),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.warningOrange,
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 24),
-
-              ElevatedButton.icon(
-                onPressed: _isUpdating ? null : _handleUpdatePaymentStatus,
-                icon: _isUpdating
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Icon(Icons.check_circle_outline),
-                label: Text(
-                  _isUpdating ? "Memproses..." : "Perbarui Status Pembayaran",
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ] else ...[
+                ElevatedButton.icon(
+                  onPressed: _isChecking ? null : _confirmSimulationPayment,
+                  icon: _isChecking
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Icon(Icons.verified_outlined),
+                  label: Text(
+                    _isChecking ? "Memproses Simulasi..." : "Konfirmasi Simulasi Pembayaran",
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.neonPurple,
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.neonPurple,
-                  minimumSize: const Size.fromHeight(52),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-              ),
-              const SizedBox(height: 10),
+              ],
+              const SizedBox(height: 12),
               const Text(
-                "Setelah transfer via QRIS, klik tombol di atas ya!",
+                "Catatan: Ini adalah alur simulasi QRIS untuk purwarupa akademik dan belum terhubung ke payment gateway komersial.",
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 11, height: 1.3),
               ),
+              const SizedBox(height: 20),
             ],
           ),
         ),
@@ -295,14 +425,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
   }
 
-  Widget _buildRowDetail(String label, String value) {
+  Widget _summaryRow(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12)),
-          Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 12)),
+          Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
         ],
       ),
     );

@@ -5,6 +5,7 @@ import '../../services/notification_service.dart';
 import '../../services/timezone_service.dart';
 import '../live_chat/reader_chat_screen.dart';
 import '../main_navigation.dart';
+import 'order_history_screen.dart';
 
 class SessionWaitingScreen extends StatefulWidget {
   final BookingModel booking;
@@ -45,10 +46,10 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final zoneTimes = TimezoneService.instance.getAllZoneTimes(widget.booking.sessionTimeWib);
-    final userTime = TimezoneService.instance.formatForUserTimezone(
-      widget.booking.sessionTimeWib,
-      widget.booking.userTimezone,
+    final timeRangeWib = TimezoneService.instance.calculateTimeRangeWib(
+      startWib: widget.booking.sessionTimeWib,
+      durationMinutesPerSession: widget.booking.durationMinutes,
+      sessionsCount: widget.booking.sessionsCount,
     );
 
     return Scaffold(
@@ -59,25 +60,23 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const SizedBox(height: 24),
-
-              // Glowing Circle
+              const SizedBox(height: 20),
               Container(
-                width: 100,
-                height: 100,
+                width: 96,
+                height: 96,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: AppColors.mysticButton,
                   boxShadow: [
                     BoxShadow(
                       color: AppColors.celestialCyan.withValues(alpha: 0.4),
-                      blurRadius: 30,
+                      blurRadius: 28,
                       spreadRadius: 4,
                     ),
                   ],
                 ),
                 child: const Center(
-                  child: Text("⏳", style: TextStyle(fontSize: 48)),
+                  child: Icon(Icons.check_circle_outline, color: Colors.white, size: 50),
                 ),
               ),
               const SizedBox(height: 20),
@@ -87,19 +86,18 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       color: AppColors.arcaneSilver,
-                      letterSpacing: 1.5,
+                      letterSpacing: 1.4,
                       fontSize: 18,
                     ),
               ),
               const SizedBox(height: 6),
               const Text(
-                "Santai sejenak ya sahabat, Reader kami siap menyambutmu.",
+                "Slot konsultasi malammu sudah terkunci. Reader akan menyapamu saat sesi tiba.",
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.shimmerSilver, fontSize: 13),
               ),
               const SizedBox(height: 24),
 
-              // Booking Detail Card
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
@@ -123,24 +121,27 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                           ),
                           child: const Text(
                             "BERHASIL (Confirmed)",
-                            style: TextStyle(color: AppColors.successEmerald, fontSize: 11, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              color: AppColors.successEmerald,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ],
                     ),
                     const Divider(color: Colors.white10, height: 24),
+                    _buildInfoRow("Kode Pesanan", widget.booking.id),
                     _buildInfoRow("Layanan", widget.booking.serviceTitle),
                     _buildInfoRow("Tanggal", widget.booking.sessionDate),
-                    _buildInfoRow("Waktu Pilihan Kamu", userTime),
-                    _buildInfoRow("WIB (Indonesia Barat)", "${widget.booking.sessionTimeWib} WIB"),
-                    _buildInfoRow("WITA (Indonesia Tengah)", zoneTimes['WITA']!),
-                    _buildInfoRow("🇬🇧 London (GMT)", zoneTimes['London']!),
+                    _buildInfoRow("Jadwal Sesi", timeRangeWib),
+                    _buildInfoRow("Durasi", "${widget.booking.sessionsCount} Sesi (${widget.booking.sessionsCount * widget.booking.durationMinutes} Menit)"),
+                    _buildInfoRow("Total Pembayaran", formatIdr(widget.booking.totalPrice)),
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
 
-              // Clean Notification Announcement
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
@@ -162,8 +163,12 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            "Pemberitahuan akan dikirimkan otomatis ke HP kamu ${widget.booking.reminderMinutes} menit sebelum sesi konsultasi dimulai.",
-                            style: TextStyle(color: AppColors.shimmerSilver.withValues(alpha: 0.9), fontSize: 12, height: 1.3),
+                            "Notifikasi lokal akan dikirimkan ${widget.booking.reminderMinutes} menit sebelum jadwal konsultasi dimulai.",
+                            style: TextStyle(
+                              color: AppColors.shimmerSilver.withValues(alpha: 0.9),
+                              fontSize: 12,
+                              height: 1.3,
+                            ),
                           ),
                         ],
                       ),
@@ -171,9 +176,8 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 24),
 
-              // 1. Direct WhatsApp Style Chat with Tarot Reader Button
               ElevatedButton.icon(
                 onPressed: () {
                   Navigator.push(
@@ -184,7 +188,7 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                   );
                 },
                 icon: const Icon(Icons.chat_bubble_outline),
-                label: const Text("Mulai Chat dengan Reader (WA Style)"),
+                label: const Text("Buka Ruang Obrolan Reader"),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.neonPurple,
                   minimumSize: const Size.fromHeight(50),
@@ -193,8 +197,24 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
               ),
               const SizedBox(height: 12),
 
-              // 2. Back to Home Button
               OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
+                  );
+                },
+                icon: const Icon(Icons.receipt_long_outlined, color: AppColors.celestialCyan),
+                label: const Text("Lihat Riwayat Pesanan", style: TextStyle(color: AppColors.celestialCyan)),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  side: BorderSide(color: AppColors.celestialCyan.withValues(alpha: 0.5)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              TextButton.icon(
                 onPressed: () {
                   Navigator.pushAndRemoveUntil(
                     context,
@@ -202,13 +222,8 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                     (route) => false,
                   );
                 },
-                icon: const Icon(Icons.home, color: AppColors.shimmerSilver),
-                label: const Text("Kembali ke Beranda", style: TextStyle(color: Colors.white)),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  side: BorderSide(color: AppColors.mysticViolet.withValues(alpha: 0.5)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
+                icon: const Icon(Icons.home_outlined, color: AppColors.shimmerSilver, size: 18),
+                label: const Text("Kembali ke Beranda", style: TextStyle(color: AppColors.shimmerSilver)),
               ),
             ],
           ),
@@ -224,7 +239,14 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-          Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12),
+            ),
+          ),
         ],
       ),
     );

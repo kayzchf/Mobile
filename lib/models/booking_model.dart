@@ -1,10 +1,22 @@
+String formatIdr(num amount) {
+  final intVal = amount.round();
+  final digits = intVal.abs().toString();
+  final buffer = StringBuffer();
+  for (int i = 0; i < digits.length; i++) {
+    final posFromRight = digits.length - i;
+    buffer.write(digits[i]);
+    if (posFromRight > 1 && posFromRight % 3 == 1) {
+      buffer.write('.');
+    }
+  }
+  return intVal < 0 ? '-Rp ${buffer.toString()}' : 'Rp ${buffer.toString()}';
+}
+
 class TarotService {
   final int id;
   final String title;
   final int durationMinutes;
   final int priceIdr;
-  final double priceUsd;
-  final double priceGbp;
   final String description;
   final String iconSymbol;
 
@@ -13,8 +25,6 @@ class TarotService {
     required this.title,
     required this.durationMinutes,
     required this.priceIdr,
-    required this.priceUsd,
-    required this.priceGbp,
     required this.description,
     required this.iconSymbol,
   });
@@ -25,9 +35,8 @@ class TarotService {
       title: "Love Reading",
       durationMinutes: 30,
       priceIdr: 175000,
-      priceUsd: 11.20,
-      priceGbp: 8.90,
-      description: "Bedah santai dinamika asmara kamu dan dia, rahasia hati pasangan, potensi jodoh, serta tips melewati masa ragu.",
+      description:
+          "Bedah santai dinamika asmara kamu dan dia, rahasia hati pasangan, potensi jodoh, serta tips melewati masa ragu.",
       iconSymbol: "💖",
     ),
     TarotService(
@@ -35,9 +44,8 @@ class TarotService {
       title: "Career & Finance Reading",
       durationMinutes: 30,
       priceIdr: 150000,
-      priceUsd: 9.60,
-      priceGbp: 7.60,
-      description: "Yuk intip arah karir impianmu, kelancaran bisnis, momentum cuan, serta peluang rezeki yang lagi terbuka lebar.",
+      description:
+          "Yuk intip arah karir impianmu, kelancaran bisnis, momentum cuan, serta peluang rezeki yang lagi terbuka lebar.",
       iconSymbol: "🔮",
     ),
     TarotService(
@@ -45,9 +53,8 @@ class TarotService {
       title: "General Reading",
       durationMinutes: 30,
       priceIdr: 150000,
-      priceUsd: 9.60,
-      priceGbp: 7.60,
-      description: "Obrolan santai tentang energi hidup kamu saat ini, hal-hal yang perlu kamu lepaskan, dan pesan baik dari semesta.",
+      description:
+          "Obrolan santai tentang energi hidup kamu saat ini, hal-hal yang perlu kamu lepaskan, dan pesan baik dari semesta.",
       iconSymbol: "✨",
     ),
     TarotService(
@@ -55,9 +62,8 @@ class TarotService {
       title: "Full Life Reading",
       durationMinutes: 60,
       priceIdr: 300000,
-      priceUsd: 19.20,
-      priceGbp: 15.20,
-      description: "Sesi komprehensif 60 menit kupas tuntas seluruh aspek hidup: cinta, rezeki, ketenangan batin, hingga peta takdir masa depan.",
+      description:
+          "Sesi komprehensif 60 menit kupas tuntas seluruh aspek hidup: cinta, rezeki, ketenangan batin, hingga peta takdir masa depan.",
       iconSymbol: "👑",
     ),
   ];
@@ -75,7 +81,7 @@ class BookingModel {
   final String userTimezone;
   final double totalPrice;
   final String currencyUsed;
-  final String paymentStatus; // 'PENDING_PAYMENT', 'CONFIRMED', 'COMPLETED'
+  final String paymentStatus; // 'PENDING_PAYMENT', 'CONFIRMED', 'COMPLETED', 'EXPIRED'
   final String qrisReference;
   final int reminderMinutes; // 5 or 10 minutes
   final bool reminderNotified;
@@ -90,9 +96,9 @@ class BookingModel {
     required this.sessionsCount,
     required this.sessionDate,
     required this.sessionTimeWib,
-    required this.userTimezone,
+    this.userTimezone = 'WIB',
     required this.totalPrice,
-    required this.currencyUsed,
+    this.currencyUsed = 'IDR',
     this.paymentStatus = 'PENDING_PAYMENT',
     required this.qrisReference,
     this.reminderMinutes = 10,

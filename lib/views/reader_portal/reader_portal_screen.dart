@@ -97,34 +97,40 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
               child: const Text("🧙‍♂️", style: TextStyle(fontSize: 20)),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  "PORTAL TAROT READER",
-                  style: TextStyle(color: AppColors.arcaneSilver, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-                ),
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: _isReaderReady ? AppColors.successEmerald : AppColors.warningOrange,
-                        shape: BoxShape.circle,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    "PORTAL TAROT READER",
+                    style: TextStyle(color: AppColors.arcaneSilver, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: _isReaderReady ? AppColors.successEmerald : AppColors.warningOrange,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      _isReaderReady ? "Status: Siap Konsultasi (Online)" : "Status: Istirahat (Offline)",
-                      style: TextStyle(
-                        color: _isReaderReady ? AppColors.successEmerald : AppColors.shimmerSilver,
-                        fontSize: 10,
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _isReaderReady ? "Status: Siap Konsultasi (Online)" : "Status: Istirahat (Offline)",
+                          style: TextStyle(
+                            color: _isReaderReady ? AppColors.successEmerald : AppColors.shimmerSilver,
+                            fontSize: 10,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -257,62 +263,70 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
           )
         else
           for (final session in _activeClientSessions)
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              decoration: BoxDecoration(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Material(
                 color: const Color(0xFF161F2E),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.celestialCyan.withValues(alpha: 0.25)),
-              ),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                leading: CircleAvatar(
-                  backgroundColor: AppColors.astralIndigo,
-                  child: Text(session['client_gender'] == 'female' ? "👩" : "👨", style: const TextStyle(fontSize: 22)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: AppColors.celestialCyan.withValues(alpha: 0.25)),
                 ),
-                title: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      session['client_name'] ?? "Klien Arcanova",
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                    ),
-                    Text(
-                      "${session['session_time_wib']} WIB",
-                      style: const TextStyle(color: AppColors.celestialCyan, fontSize: 11, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 4),
-                    Text(
-                      session['service_title'] ?? "Sesi Konsultasi Tarot",
-                      style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        const Icon(Icons.timer_outlined, size: 12, color: AppColors.warningOrange),
-                        const SizedBox(width: 4),
-                        Text(
-                          "H+3: Terhapus otomatis pada ${session['session_date']}",
-                          style: const TextStyle(color: AppColors.warningOrange, fontSize: 10),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  leading: CircleAvatar(
+                    backgroundColor: AppColors.astralIndigo,
+                    child: Text(session['client_gender'] == 'female' ? "👩" : "👨", style: const TextStyle(fontSize: 22)),
+                  ),
+                  title: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          session['client_name'] ?? "Klien Arcanova",
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      Text(
+                        "${session['session_time_wib']} WIB",
+                        style: const TextStyle(color: AppColors.celestialCyan, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 4),
+                      Text(
+                        session['service_title'] ?? "Sesi Konsultasi Tarot",
+                        style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.timer_outlined, size: 12, color: AppColors.warningOrange),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              "H+3: Terhapus otomatis pada ${session['session_date']}",
+                              style: const TextStyle(color: AppColors.warningOrange, fontSize: 10),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.chevron_right, color: AppColors.brightLavender),
+                  onTap: () {
+                    _openChatWithClient(
+                      session['booking_id'],
+                      session['service_title'] ?? "Sesi Konsultasi Tarot",
+                      session['session_date'] ?? "2026-10-24",
+                      session['session_time_wib'] ?? "21:00",
+                    );
+                  },
                 ),
-                trailing: const Icon(Icons.chevron_right, color: AppColors.brightLavender),
-                onTap: () {
-                  _openChatWithClient(
-                    session['booking_id'],
-                    session['service_title'] ?? "Sesi Konsultasi Tarot",
-                    session['session_date'] ?? "2026-10-24",
-                    session['session_time_wib'] ?? "21:00",
-                  );
-                },
               ),
             ),
       ],
@@ -348,7 +362,11 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
       itemCount: _allBookedSchedule.length,
       itemBuilder: (context, index) {
         final b = _allBookedSchedule[index];
-        final zoneTimes = TimezoneService.instance.getAllZoneTimes(b.sessionTimeWib);
+        final timeRangeWib = TimezoneService.instance.calculateTimeRangeWib(
+          startWib: b.sessionTimeWib,
+          durationMinutesPerSession: b.durationMinutes,
+          sessionsCount: b.sessionsCount,
+        );
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -379,7 +397,7 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
               const SizedBox(height: 8),
               Text(b.serviceTitle, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
               const SizedBox(height: 4),
-              Text("Tanggal: ${b.sessionDate} • Durasi: ${b.durationMinutes} Menit", style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12)),
+              Text("Tanggal: ${b.sessionDate} • Durasi: ${b.durationMinutes * b.sessionsCount} Menit (${b.sessionsCount} Sesi)", style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12)),
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -390,9 +408,8 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text("⏰ ${b.sessionTimeWib} WIB", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
-                    Text("WITA: ${zoneTimes['WITA']}", style: const TextStyle(color: AppColors.brightLavender, fontSize: 11)),
-                    Text("🇬🇧 ${zoneTimes['London']}", style: const TextStyle(color: AppColors.celestialCyan, fontSize: 11)),
+                    Text("⏰ $timeRangeWib", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                    Text(formatIdr(b.totalPrice), style: const TextStyle(color: AppColors.celestialCyan, fontWeight: FontWeight.bold, fontSize: 12)),
                   ],
                 ),
               ),
@@ -462,12 +479,13 @@ class _TarotReaderPortalScreenState extends State<TarotReaderPortalScreen> {
         const SizedBox(height: 20),
 
         // Settings
-        Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF161F2E),
+        Material(
+          color: const Color(0xFF161F2E),
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+            side: BorderSide(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
               SwitchListTile(

@@ -172,7 +172,13 @@ class _AiChatScreenState extends State<AiChatScreen> with TickerProviderStateMix
                   children: [
                     const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(color: AppColors.brightLavender, strokeWidth: 2)),
                     const SizedBox(width: 10),
-                    const Text("Madame Arcanova lagi merangkai pesan untukmu...", style: TextStyle(color: AppColors.shimmerSilver, fontSize: 12)),
+                    const Expanded(
+                      child: Text(
+                        "Madame Arcanova lagi merangkai pesan untukmu...",
+                        style: TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ],
                 ),
               ),

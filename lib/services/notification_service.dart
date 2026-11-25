@@ -172,13 +172,4 @@ class NotificationService {
       );
     }
   }
-
-  // Daily Morning Feng Shui Notification
-  Future<void> sendDailyFengShuiNotification() async {
-    await showNotification(
-      id: 999,
-      title: '☯️ Panduan Feng Shui Pagi Ini Sudah Terbit!',
-      body: 'Warna keberuntunganmu hari ini: Ungu Indigo & Perak Mistik. Arah energi: Timur Laut. Yuk buka Arcanova untuk cek panduan selengkapnya!',
-    );
-  }
 }

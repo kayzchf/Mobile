@@ -1,38 +1,25 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:postgres/postgres.dart';
-import '../models/feedback_model.dart';
-import '../models/blockchain_block.dart';
 import '../models/booking_model.dart';
 
 class OnlineCloudService {
   static final OnlineCloudService instance = OnlineCloudService._init();
   OnlineCloudService._init();
 
-  // PostgreSQL Database Configuration (pgAdmin di Laptop)
-  // Memenuhi Kriteria Tugas: "Terkoneksi database / penyimpanan lokal dan online (PostgreSQL)"
+  // PostgreSQL Database Configuration (jaringan lokal)
   static const String pgUser = "postgres";
   static const String pgPassword = "kaylaneza";
   static const String pgDatabase = "arcanova_db";
   static const int pgPort = 5432;
 
-  // Candidate hosts for automatic emulator & physical device detection:
-  // - 10.0.2.2: Android Emulator pointing to Laptop localhost
-  // - 127.0.0.1 / localhost: Physical phone with 'adb reverse tcp:5432 tcp:5432'
   static final List<String> candidateHosts = [
     '10.0.2.2',
     '127.0.0.1',
     'localhost',
   ];
 
-  // REST API Fallback Endpoints
-  static const String feedbackCloudEndpoint = "https://jsonplaceholder.typicode.com/posts";
-  static const String blockchainCloudEndpoint = "https://httpbin.org/post";
-
   String? _activeHost;
   bool isPostgresConnected = false;
 
-  // Try connecting to candidate hosts
   Future<Connection?> _getConnection() async {
     if (_activeHost != null) {
       try {
@@ -45,7 +32,6 @@ class OnlineCloudService {
       try {
         Connection? conn = await _tryConnectHost(host, pgDatabase);
 
-        // If arcanova_db doesn't exist yet, connect to default 'postgres' database and create it
         if (conn == null) {
           final defaultConn = await _tryConnectHost(host, 'postgres');
           if (defaultConn != null) {
@@ -80,14 +66,13 @@ class OnlineCloudService {
         password: pgPassword,
       );
 
-      final connection = await Connection.open(
+      return await Connection.open(
         endpoint,
         settings: const ConnectionSettings(
           sslMode: SslMode.disable,
           connectTimeout: Duration(milliseconds: 1500),
         ),
       );
-      return connection;
     } catch (_) {
       return null;
     }
@@ -95,29 +80,6 @@ class OnlineCloudService {
 
   Future<void> _initDatabaseTables(Connection connection) async {
     try {
-      await connection.execute('''
-        CREATE TABLE IF NOT EXISTS cloud_course_feedback (
-          id SERIAL PRIMARY KEY,
-          student_name VARCHAR(100) NOT NULL,
-          nim VARCHAR(30) NOT NULL,
-          kesan TEXT NOT NULL,
-          saran TEXT NOT NULL,
-          rating_stars INT NOT NULL,
-          created_at VARCHAR(50) NOT NULL
-        );
-      ''');
-
-      await connection.execute('''
-        CREATE TABLE IF NOT EXISTS cloud_blockchain_ledger (
-          block_index INT PRIMARY KEY,
-          hash VARCHAR(64) NOT NULL,
-          previous_hash VARCHAR(64) NOT NULL,
-          nonce INT NOT NULL,
-          session_data TEXT NOT NULL,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-      ''');
-
       await connection.execute('''
         CREATE TABLE IF NOT EXISTS cloud_bookings (
           booking_id VARCHAR(50) PRIMARY KEY,
@@ -127,7 +89,7 @@ class OnlineCloudService {
           session_time VARCHAR(20) NOT NULL,
           sessions_count INT DEFAULT 1,
           total_price NUMERIC(15, 2) NOT NULL,
-          currency VARCHAR(10) NOT NULL,
+          currency VARCHAR(10) NOT NULL DEFAULT 'IDR',
           payment_status VARCHAR(20) DEFAULT 'CONFIRMED',
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
@@ -146,106 +108,7 @@ class OnlineCloudService {
     } catch (_) {}
   }
 
-  // 1. Sync Course Feedback to Online PostgreSQL Database (pgAdmin)
-  Future<bool> syncFeedbackToCloud(CourseFeedbackModel feedback) async {
-    Connection? conn;
-    try {
-      conn = await _getConnection();
-      if (conn != null) {
-        await conn.execute(
-          Sql.named(
-            'INSERT INTO cloud_course_feedback (student_name, nim, kesan, saran, rating_stars, created_at) '
-            'VALUES (@name, @nim, @kesan, @saran, @stars, @created)',
-          ),
-          parameters: {
-            'name': feedback.studentName,
-            'nim': feedback.nim,
-            'kesan': feedback.kesan,
-            'saran': feedback.saran,
-            'stars': feedback.ratingStars,
-            'created': feedback.submittedAt,
-          },
-        );
-        return true;
-      }
-    } catch (_) {
-      // Fallback to HTTP REST
-    } finally {
-      await conn?.close();
-    }
-
-    // REST API Web Service Fallback
-    try {
-      final response = await http.post(
-        Uri.parse(feedbackCloudEndpoint),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'table': 'course_feedback_cloud',
-          'student_name': feedback.studentName,
-          'nim': feedback.nim,
-          'kesan': feedback.kesan,
-          'saran': feedback.saran,
-          'rating_stars': feedback.ratingStars,
-          'timestamp': feedback.submittedAt,
-        }),
-      ).timeout(const Duration(seconds: 4));
-
-      return response.statusCode == 201 || response.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // 2. Sync Blockchain Block Hash to Online PostgreSQL Database (pgAdmin)
-  Future<bool> syncBlockToCloud(BlockchainBlock block) async {
-    Connection? conn;
-    try {
-      conn = await _getConnection();
-      if (conn != null) {
-        await conn.execute(
-          Sql.named(
-            'INSERT INTO cloud_blockchain_ledger (block_index, hash, previous_hash, nonce, session_data) '
-            'VALUES (@index, @hash, @prev, @nonce, @data) '
-            'ON CONFLICT (block_index) DO NOTHING',
-          ),
-          parameters: {
-            'index': block.index,
-            'hash': block.hash,
-            'prev': block.previousHash,
-            'nonce': block.nonce,
-            'data': jsonEncode(block.sessionData),
-          },
-        );
-        return true;
-      }
-    } catch (_) {
-      // Fallback
-    } finally {
-      await conn?.close();
-    }
-
-    // REST API Fallback
-    try {
-      final response = await http.post(
-        Uri.parse(blockchainCloudEndpoint),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'table': 'arcanova_blockchain_cloud',
-          'block_index': block.index,
-          'hash': block.hash,
-          'previous_hash': block.previousHash,
-          'nonce': block.nonce,
-          'session_data': block.sessionData,
-        }),
-      ).timeout(const Duration(seconds: 4));
-
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // 3. Sync Booking Confirmation to Online PostgreSQL Database (pgAdmin)
+  /// Sync Booking Confirmation to PostgreSQL Database
   Future<bool> syncBookingToCloud(BookingModel booking) async {
     Connection? conn;
     try {
@@ -265,43 +128,20 @@ class OnlineCloudService {
             'time': booking.sessionTimeWib,
             'count': booking.sessionsCount,
             'price': booking.totalPrice,
-            'currency': booking.currencyUsed,
+            'currency': 'IDR',
             'status': booking.paymentStatus,
           },
         );
         return true;
       }
     } catch (_) {
-      // Fallback
     } finally {
       await conn?.close();
     }
-
-    // REST API Fallback
-    try {
-      final response = await http.post(
-        Uri.parse(blockchainCloudEndpoint),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'table': 'arcanova_bookings_cloud',
-          'booking_id': booking.id,
-          'service': booking.serviceTitle,
-          'session_date': booking.sessionDate,
-          'session_time_wib': booking.sessionTimeWib,
-          'sessions_count': booking.sessionsCount,
-          'status': booking.paymentStatus,
-          'total_price': booking.totalPrice,
-          'currency': booking.currencyUsed,
-        }),
-      ).timeout(const Duration(seconds: 4));
-
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
-    }
+    return false;
   }
 
-  // 4. Real-time Live Chat Synchronizer (Emulator <-> Physical Phone via PostgreSQL)
+  /// Real-time Live Chat Synchronizer via PostgreSQL
   Future<bool> sendLiveChatMessage({
     required String bookingId,
     required String sender,
@@ -366,7 +206,7 @@ class OnlineCloudService {
     return [];
   }
 
-  // 5. Fetch Booked Slots from Cloud to Prevent Redundancy Across Devices
+  /// Fetch Booked Slots from PostgreSQL to prevent slot collisions across devices
   Future<List<String>> fetchBookedSlotsForDate(String date) async {
     Connection? conn;
     try {
@@ -376,7 +216,7 @@ class OnlineCloudService {
           Sql.named(
             'SELECT session_time, sessions_count '
             'FROM cloud_bookings '
-            'WHERE session_date = @sdate AND payment_status != \'CANCELLED\'',
+            "WHERE session_date = @sdate AND payment_status NOT IN ('CANCELLED', 'EXPIRED')",
           ),
           parameters: {'sdate': date},
         );
@@ -384,9 +224,7 @@ class OnlineCloudService {
         for (final row in result) {
           final start = row[0] as String?;
           if (start != null) {
-            // Add slot and consecutive slots
             bookedSlots.add(start);
-            // We can also let DatabaseHelper compute the consecutive slots
           }
         }
         return bookedSlots;
@@ -398,7 +236,6 @@ class OnlineCloudService {
     return [];
   }
 
-  // Diagnostic Test for Presentation
   Future<Map<String, dynamic>> testConnection() async {
     Connection? conn;
     try {
@@ -409,7 +246,7 @@ class OnlineCloudService {
           'host': _activeHost,
           'database': pgDatabase,
           'user': pgUser,
-          'message': 'Terhubung ke PostgreSQL Laptop (pgAdmin) via $_activeHost',
+          'message': 'Terhubung ke PostgreSQL lokal via $_activeHost',
         };
       }
     } catch (e) {
@@ -417,6 +254,6 @@ class OnlineCloudService {
     } finally {
       await conn?.close();
     }
-    return {'success': false, 'message': 'PostgreSQL offline, menggunakan Cloud Fallback'};
+    return {'success': false, 'message': 'PostgreSQL offline, menggunakan penyimpanan SQLite lokal'};
   }
 }

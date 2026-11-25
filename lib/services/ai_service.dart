@@ -22,7 +22,16 @@ class AiTarotService {
   static final AiTarotService instance = AiTarotService._init();
   AiTarotService._init();
 
+  static const String _envApiKey = String.fromEnvironment('GEMINI_API_KEY');
   String? apiKey;
+
+  String? get _effectiveApiKey {
+    if (apiKey != null && apiKey!.trim().isNotEmpty) return apiKey!.trim();
+    if (_envApiKey.trim().isNotEmpty) return _envApiKey.trim();
+    return null;
+  }
+
+  bool get isCloudAiEnabled => _effectiveApiKey != null;
 
   static const String initialGreeting =
       "Halo sahabat jiwaku! 🌌 Aku Madame Arcanova. Ceritakan apa saja yang sedang mengganjal di hatimu—soal asmara, gebetan, karir, capeknya tugas kuliah, atau perasaan yang lagi campur aduk hari ini. Anggap aja lagi curhat santai bareng teman dekat ya...";
@@ -42,18 +51,18 @@ class AiTarotService {
           "Yuk ceritakan apa yang lagi mengganjal di pikiran atau hatimu hari ini!";
     }
 
-    // 2. If Gemini API key is configured, call live Google Gemini LLM API
-    // Link API: https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent
-    if (apiKey != null && apiKey!.trim().isNotEmpty) {
+    // 2. If Gemini API key is configured via --dart-define=GEMINI_API_KEY, call Google Gemini API
+    final activeKey = _effectiveApiKey;
+    if (activeKey != null) {
       try {
-        final onlineResponse = await _callGeminiApi(cleanText, drawnCard, userZodiac);
+        final onlineResponse = await _callGeminiApi(cleanText, drawnCard, userZodiac, activeKey);
         if (onlineResponse != null && onlineResponse.trim().isNotEmpty) {
           return onlineResponse;
         }
       } catch (_) {}
     }
 
-    // 3. Real-time Contextual NLP Engine in Dart (Natural, Empathetic Friend Tone)
+    // 3. Offline Contextual NLP Fallback Engine in Dart (Empathetic Friend Tone)
     return _generateDeepContextualResponse(cleanText, drawnCard, userZodiac);
   }
 
@@ -81,9 +90,10 @@ class AiTarotService {
     String userMessage,
     TarotCard? drawnCard,
     String? userZodiac,
+    String activeKey,
   ) async {
     final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$activeKey',
     );
 
     String systemContext = "Kamu adalah Madame Arcanova, teman curhat batin dan pembaca tarot yang sangat hangat, empatik, santai, dan pengertian (gaya bicara mengalir seperti sahabat akrab, tidak kaku, tidak seperti robot, gunakan bahasa Indonesia yang luwes). "

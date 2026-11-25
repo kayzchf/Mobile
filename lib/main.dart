@@ -2,21 +2,17 @@ import 'package:flutter/material.dart';
 import 'constants/app_theme.dart';
 import 'services/auth_service.dart';
 import 'services/notification_service.dart';
-import 'services/blockchain_service.dart';
 import 'views/main_navigation.dart';
+import 'views/reader_portal/reader_portal_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize notifications
+  // Initialize local notifications & timezone data
   await NotificationService.instance.init();
 
-  // Ensure blockchain genesis block is generated
-  await BlockchainService.instance.ensureGenesisBlock();
-
-  // Requirement: Every time the app opens, start in Guest Mode by default
-  // Users with accounts can tap the fingerprint button to quickly log in
-  AuthService.instance.enterGuestMode();
+  // Restore saved session if present; otherwise open in frictionless Guest Mode
+  await AuthService.instance.restoreSession();
 
   runApp(const ArcanovaApp());
 }
@@ -26,11 +22,14 @@ class ArcanovaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final user = AuthService.instance.currentUser;
     return MaterialApp(
-      title: 'Arcanova - Tarot Reading',
+      title: 'ARCANOVA - Tarot & Refleksi Modern',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      home: const MainNavigationScreen(),
+      home: user?.isReader == true
+          ? const TarotReaderPortalScreen()
+          : const MainNavigationScreen(),
     );
   }
 }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../services/auth_service.dart';
-import '../../services/biometric_service.dart';
 import '../main_navigation.dart';
 import '../reader_portal/reader_portal_screen.dart';
 import 'register_screen.dart';
@@ -20,8 +19,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _isLoading = false;
   bool _obscurePassword = true;
-  String? _rememberedUsername;
-  int? _rememberedUserId;
 
   @override
   void initState() {
@@ -31,11 +28,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _loadRememberedAccount() async {
     final username = await AuthService.instance.getLastUsername();
-    final uid = await AuthService.instance.getLastSessionUserId();
     if (mounted && username != null) {
       setState(() {
-        _rememberedUsername = username;
-        _rememberedUserId = uid;
         _usernameController.text = username;
       });
     }
@@ -92,58 +86,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _handleFingerprintLogin() async {
-    await _loadRememberedAccount();
-    if (!mounted) return;
-    if (_rememberedUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.warningOrange,
-          content: Text("Belum ada akun tersimpan di HP ini. Silakan daftar atau login manual dulu ya!"),
-        ),
-      );
-      return;
-    }
-
-    final result = await BiometricService.instance.authenticateWithFingerprint();
-
-    if (!mounted) return;
-
-    if (result['success'] == true) {
-      final loggedIn = await AuthService.instance.loginWithBiometrics(_rememberedUserId!);
-      if (loggedIn && mounted) {
-        final user = AuthService.instance.currentUser;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.successEmerald,
-            content: Text("✨ Sidik jari cocok! Selamat datang, ${user?.username ?? 'Sahabat'}."),
-          ),
-        );
-
-        if (user?.isReader == true) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => const TarotReaderPortalScreen()),
-          );
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
-          );
-        }
-        return;
-      }
-    }
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.errorCrimson,
-        content: Text(result['message'] ?? "Autentikasi sidik jari gagal."),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -153,7 +95,17 @@ class _LoginScreenState extends State<LoginScreen> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: AppColors.brightLavender),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            if (Navigator.canPop(context)) {
+              Navigator.pop(context);
+            } else {
+              AuthService.instance.enterGuestMode();
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
+              );
+            }
+          },
         ),
       ),
       body: SafeArea(
@@ -162,11 +114,11 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Center(
                 child: Container(
-                  width: 70,
-                  height: 70,
+                  width: 72,
+                  height: 72,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: AppColors.mysticButton,
@@ -191,11 +143,11 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 4),
               const Text(
-                "Buka kembali portal takdir dan peta batinmu",
+                "Buka kembali ruang refleksi dan jadwal konsultasimu",
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.shimmerSilver, fontSize: 13),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 30),
 
               Form(
                 key: _formKey,
@@ -209,7 +161,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         prefixIcon: Icon(Icons.person_outline),
                         hintText: "Ketik username atau email kamu",
                       ),
-                      validator: (v) => (v == null || v.trim().isEmpty) ? "Username atau email wajib diisi ya!" : null,
+                      validator: (v) =>
+                          (v == null || v.trim().isEmpty) ? "Username atau email wajib diisi ya!" : null,
                     ),
                     const SizedBox(height: 16),
 
@@ -230,9 +183,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       validator: (v) => (v == null || v.isEmpty) ? "Kata sandi wajib diisi ya!" : null,
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 24),
 
-                    // Login Button (Pelanggan)
                     ElevatedButton(
                       onPressed: _isLoading ? null : _handleLogin,
                       style: ElevatedButton.styleFrom(
@@ -252,25 +204,27 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    // Fingerprint Biometric Login Button
-                    OutlinedButton.icon(
-                      onPressed: _handleFingerprintLogin,
-                      icon: const Icon(Icons.fingerprint, color: AppColors.celestialCyan, size: 22),
-                      label: Text(
-                        _rememberedUsername != null
-                            ? "Masuk Sidik Jari ($_rememberedUsername)"
-                            : "Masuk dengan Sidik Jari",
-                        style: const TextStyle(color: AppColors.celestialCyan, fontSize: 13),
-                      ),
+                    OutlinedButton(
+                      onPressed: () {
+                        AuthService.instance.enterGuestMode();
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
+                          (route) => false,
+                        );
+                      },
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 13),
-                        side: const BorderSide(color: AppColors.celestialCyan, width: 1.2),
+                        side: BorderSide(color: AppColors.shimmerSilver.withValues(alpha: 0.45)),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      child: const Text(
+                        "Lanjutkan sebagai Tamu (Guest Mode)",
+                        style: TextStyle(color: AppColors.arcaneSilver, fontSize: 13),
                       ),
                     ),
                     const SizedBox(height: 24),
 
-                    // Register Link
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -299,7 +253,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 30),
             ],
           ),
         ),

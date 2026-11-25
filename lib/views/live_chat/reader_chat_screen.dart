@@ -41,11 +41,8 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
     super.dispose();
   }
 
-  // Check if current time is within 09:00 - 18:00 WIB operational hours
-  bool get _isOperationalHours {
-    final nowWib = DateTime.now().toUtc().add(const Duration(hours: 7));
-    return nowWib.hour >= 9 && nowWib.hour < 18;
-  }
+  // Check if current time is within official 21:00 - 03:00 WIB practice hours
+  bool get _isOperationalHours => TimezoneService.instance.isOperationalHoursWib();
 
   Future<void> _loadBookedSessions() async {
     setState(() => _isLoadingSessions = true);
@@ -111,7 +108,7 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  isOnline ? "Reader Online (09:00 - 18:00 WIB)" : "Tutup (09:00 - 18:00 WIB) • AI Bot Siaga",
+                  isOnline ? "Reader Online (21:00 - 03:00 WIB)" : "Tutup (21:00 - 03:00 WIB) • AI Bot Siaga",
                   style: TextStyle(
                     color: isOnline ? AppColors.successEmerald : AppColors.shimmerSilver,
                     fontSize: 10,
@@ -168,8 +165,8 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
               Expanded(
                 child: Text(
                   isOnline
-                      ? "Tarot Reader asli sedang aktif melayani sesi via chat WhatsApp style hingga 18:00 WIB!"
-                      : "Di luar jam 09:00 - 18:00 WIB, pesan kamu akan dibalas oleh AI Bot Madame Arcanova.",
+                      ? "Tarot Reader asli sedang aktif melayani sesi konsultasi malam hingga 03:00 WIB!"
+                      : "Di luar jam praktik 21:00 - 03:00 WIB, pesan kamu akan dibalas oleh AI Bot Madame Arcanova.",
                   style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11, height: 1.3),
                 ),
               ),
@@ -192,7 +189,7 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
                 durationMinutes: 30,
                 sessionsCount: 1,
                 sessionDate: "${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}",
-                sessionTimeWib: "11:00",
+                sessionTimeWib: "21:00",
                 userTimezone: "WIB",
                 totalPrice: 175000,
                 currencyUsed: "IDR",
@@ -253,7 +250,7 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
                           ),
                           Text(
-                            isOnline ? "Online" : "09:00-18:00",
+                            isOnline ? "Online" : "21:00-03:00",
                             style: TextStyle(
                               color: isOnline ? AppColors.celestialCyan : AppColors.textMuted,
                               fontSize: 11,
@@ -350,7 +347,11 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
       itemCount: _bookedSessions.length,
       itemBuilder: (context, index) {
         final session = _bookedSessions[index];
-        final zoneTimes = TimezoneService.instance.getAllZoneTimes(session.sessionTimeWib);
+        final timeRangeWib = TimezoneService.instance.calculateTimeRangeWib(
+          startWib: session.sessionTimeWib,
+          durationMinutesPerSession: session.durationMinutes,
+          sessionsCount: session.sessionsCount,
+        );
 
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
@@ -385,11 +386,10 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
               Text(session.serviceTitle, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               Text(
-                "Tanggal: ${session.sessionDate} • ${session.durationMinutes} Menit",
+                "Tanggal: ${session.sessionDate} • ${session.durationMinutes * session.sessionsCount} Menit (${session.sessionsCount} Sesi)",
                 style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 12),
               ),
               const SizedBox(height: 6),
-              // Timezones: WIB, WITA, London GMT (STRICTLY NO WIT!)
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
@@ -397,11 +397,10 @@ class _ReaderChatScreenState extends State<ReaderChatScreen> with SingleTickerPr
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text("${session.sessionTimeWib} WIB", style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                    Text(zoneTimes['WITA']!, style: const TextStyle(color: AppColors.brightLavender, fontSize: 11)),
-                    Text("🇬🇧 ${zoneTimes['London']!}", style: const TextStyle(color: AppColors.celestialCyan, fontSize: 11)),
+                    Text("⏰ $timeRangeWib", style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                    Text(formatIdr(session.totalPrice), style: const TextStyle(color: AppColors.celestialCyan, fontSize: 12, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
@@ -461,10 +460,7 @@ class _ReaderRoomchatScreenState extends State<ReaderRoomchatScreen> {
     super.dispose();
   }
 
-  bool get _isOperationalHours {
-    final nowWib = DateTime.now().toUtc().add(const Duration(hours: 7));
-    return nowWib.hour >= 9 && nowWib.hour < 18;
-  }
+  bool get _isOperationalHours => TimezoneService.instance.isOperationalHoursWib();
 
   Future<void> _loadChatHistory({bool silent = false}) async {
     final list = await DatabaseHelper.instance.getReaderChats(widget.booking.id);
@@ -597,7 +593,7 @@ class _ReaderRoomchatScreenState extends State<ReaderRoomchatScreen> {
                     style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    isOnline ? "Online • Jam Operasional (09:00 - 18:00 WIB)" : "Offline • Dibalas otomatis oleh Bot",
+                    isOnline ? "Online • Jam Praktik (21:00 - 03:00 WIB)" : "Offline • Dibalas otomatis oleh Bot",
                     style: TextStyle(
                       color: isOnline ? AppColors.celestialCyan : AppColors.shimmerSilver,
                       fontSize: 10,

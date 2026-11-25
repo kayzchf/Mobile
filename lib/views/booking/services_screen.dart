@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
 import '../../services/auth_service.dart';
-import '../../services/currency_service.dart';
 import '../../services/timezone_service.dart';
 import '../../services/db_helper.dart';
 import '../auth/login_screen.dart';
@@ -21,25 +20,19 @@ class _ServicesScreenState extends State<ServicesScreen> {
   int? _expandedServiceId = 1; // Default first service expanded
   bool _hasActiveBookings = false;
   BookingModel? _activeReadyBooking;
-  final int _unreadReaderCount = 1; // Unread message badge from Reader
+  int _unreadReaderCount = 0; // Dynamically computed from DB
 
   @override
   void initState() {
     super.initState();
     _checkActiveBookings();
-    CurrencyService.instance.addListener(_onCurrencyChanged);
     AuthService.instance.addListener(_checkActiveBookings);
   }
 
   @override
   void dispose() {
-    CurrencyService.instance.removeListener(_onCurrencyChanged);
     AuthService.instance.removeListener(_checkActiveBookings);
     super.dispose();
-  }
-
-  void _onCurrencyChanged() {
-    if (mounted) setState(() {});
   }
 
   Future<void> _checkActiveBookings() async {
@@ -48,11 +41,13 @@ class _ServicesScreenState extends State<ServicesScreen> {
       final bookings = await DatabaseHelper.instance.getUserBookings(user.id!);
       final confirmed = bookings.where((b) => b.paymentStatus == 'CONFIRMED').toList();
       BookingModel? readyBooking;
+      int readerMsgCount = 0;
       for (final b in confirmed) {
         // Chat button only appears when tarot reader has initiated/opened the chat first
-        final initiated = await DatabaseHelper.instance.isChatInitiatedByReader(b.id);
-        if (initiated) {
+        final count = await DatabaseHelper.instance.getReaderMessageCount(b.id);
+        if (count > 0) {
           readyBooking = b;
+          readerMsgCount = count;
           break;
         }
       }
@@ -60,6 +55,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         setState(() {
           _activeReadyBooking = readyBooking;
           _hasActiveBookings = readyBooking != null;
+          _unreadReaderCount = readerMsgCount;
         });
       }
     } else {
@@ -67,6 +63,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         setState(() {
           _activeReadyBooking = null;
           _hasActiveBookings = false;
+          _unreadReaderCount = 0;
         });
       }
     }
@@ -75,8 +72,6 @@ class _ServicesScreenState extends State<ServicesScreen> {
   @override
   Widget build(BuildContext context) {
     final user = AuthService.instance.currentUser;
-    final userCurrency = CurrencyService.instance.currencyCode;
-    final userTz = user?.timezonePref ?? 'WIB';
 
     return Scaffold(
       backgroundColor: AppColors.voidBlack,
@@ -91,7 +86,6 @@ class _ServicesScreenState extends State<ServicesScreen> {
               ),
         ),
         actions: [
-          // Currency & Timezone Badge (Synced with Profile)
           Container(
             margin: const EdgeInsets.only(right: 16),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -100,14 +94,14 @@ class _ServicesScreenState extends State<ServicesScreen> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.shimmerSilver.withValues(alpha: 0.3)),
             ),
-            child: Row(
+            child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.public, size: 14, color: AppColors.celestialCyan),
-                const SizedBox(width: 6),
+                Icon(Icons.nightlight_round, size: 14, color: AppColors.celestialCyan),
+                SizedBox(width: 6),
                 Text(
-                  "$userTz • $userCurrency",
-                  style: const TextStyle(
+                  "21.00–03.00 WIB",
+                  style: TextStyle(
                     color: AppColors.arcaneSilver,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -244,9 +238,9 @@ class _ServicesScreenState extends State<ServicesScreen> {
                                 color: Colors.white10,
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: Text(
-                                userCurrency,
-                                style: const TextStyle(
+                              child: const Text(
+                                "IDR",
+                                style: TextStyle(
                                   color: AppColors.arcaneSilver,
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
@@ -281,12 +275,14 @@ class _ServicesScreenState extends State<ServicesScreen> {
                           children: [
                             const Icon(Icons.nightlight_round, size: 14, color: AppColors.brightLavender),
                             const SizedBox(width: 6),
-                            Text(
-                              "Jadwal Buka: 21.00 - 03.00 WIB (Interval 30 Menit)",
-                              style: TextStyle(
-                                color: AppColors.brightLavender.withValues(alpha: 0.9),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                "Jadwal Buka: 21.00 - 03.00 WIB (Interval 30 Menit)",
+                                style: TextStyle(
+                                  color: AppColors.brightLavender.withValues(alpha: 0.9),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -308,7 +304,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
 
   Widget _buildAttractiveServiceCard(BuildContext context, TarotService service) {
     final isExpanded = _expandedServiceId == service.id;
-    final formattedPrice = CurrencyService.instance.formatPrice(service.priceIdr);
+    final formattedPrice = formatIdr(service.priceIdr);
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
@@ -592,7 +588,6 @@ class _BookingModalState extends State<_BookingModal> {
 
     final dateStr = "${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}";
     final rawTotalIdr = widget.service.priceIdr * _sessionsCount;
-    final convertedTotal = CurrencyService.instance.convertFromIdr(rawTotalIdr);
     final bookingId = "ARC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}";
 
     final newBooking = BookingModel(
@@ -604,11 +599,11 @@ class _BookingModalState extends State<_BookingModal> {
       sessionsCount: _sessionsCount,
       sessionDate: dateStr,
       sessionTimeWib: _selectedSlotWib!,
-      userTimezone: widget.user.timezonePref,
-      totalPrice: convertedTotal,
-      currencyUsed: CurrencyService.instance.currencyCode,
+      userTimezone: 'WIB',
+      totalPrice: rawTotalIdr.toDouble(),
+      currencyUsed: 'IDR',
       reminderMinutes: _reminderMinutes,
-      qrisReference: "00020101021226680016ID.CO.ARCANOVA.WWW01189360000000000000005204581253033605802ID5916ARCANOVA SANCTUARY6010YOGYAKARTA6304",
+      qrisReference: "SANDBOX-QRIS-$bookingId",
     );
 
     Navigator.pop(context);
@@ -622,12 +617,10 @@ class _BookingModalState extends State<_BookingModal> {
 
   @override
   Widget build(BuildContext context) {
-    final currencyService = CurrencyService.instance;
-    final singlePriceStr = currencyService.formatPrice(widget.service.priceIdr);
+    final singlePriceStr = formatIdr(widget.service.priceIdr);
     final rawTotal = widget.service.priceIdr * _sessionsCount;
-    final formattedTotal = currencyService.formatPrice(rawTotal);
+    final formattedTotal = formatIdr(rawTotal);
     final dateStr = _selectedDate != null ? "${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}" : "Pilih Tanggal";
-    final userTz = widget.user.timezonePref ?? 'WIB';
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.92,
@@ -725,16 +718,16 @@ class _BookingModalState extends State<_BookingModal> {
                   ),
                   const SizedBox(height: 18),
 
-                  // 3. Jam Sesi Menarik (Disesuaikan Zona Waktu Pengguna)
+                  // 3. Jam Sesi Malam (Standar WIB)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text("3. Pilih Jam Sesi ($userTz)", style: const TextStyle(color: AppColors.arcaneSilver, fontSize: 14, fontWeight: FontWeight.bold)),
+                      const Text("3. Pilih Jam Sesi (WIB)", style: TextStyle(color: AppColors.arcaneSilver, fontSize: 14, fontWeight: FontWeight.bold)),
                       if (_isLoadingSlots) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text("Buka 21.00 - 03.00 WIB • Tampilan otomatis disesuaikan ke $userTz:", style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                  const Text("Buka 21.00 - 03.00 WIB • Pilih slot yang tersedia:", style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                   const SizedBox(height: 10),
 
                   // Interactive Time Slot Cards with Multi-Session Auto Blocking
@@ -761,7 +754,7 @@ class _BookingModalState extends State<_BookingModal> {
                           final isPartOfSelected = selectedCoveredSlots.contains(slotWib);
                           final sessionIndex = isPartOfSelected ? (selectedCoveredSlots.indexOf(slotWib) + 1) : 0;
                           final isStartSlot = _selectedSlotWib == slotWib;
-                          final userTimeFormatted = TimezoneService.instance.convertFromWib(slotWib, userTz);
+                          final slotLabelWib = "$slotWib WIB";
 
                           final bool isDisabled = isBooked || (hasConflict && !isPartOfSelected);
 
@@ -825,7 +818,7 @@ class _BookingModalState extends State<_BookingModal> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    userTimeFormatted,
+                                    slotLabelWib,
                                     style: TextStyle(
                                       color: isBooked || (isDisabled && !isPartOfSelected)
                                           ? AppColors.textMuted
@@ -835,14 +828,6 @@ class _BookingModalState extends State<_BookingModal> {
                                       decoration: isBooked ? TextDecoration.lineThrough : null,
                                     ),
                                   ),
-                                  if (userTz != 'WIB')
-                                    Text(
-                                      "($slotWib WIB)",
-                                      style: TextStyle(
-                                        color: isBooked ? AppColors.textMuted : AppColors.shimmerSilver.withValues(alpha: 0.7),
-                                        fontSize: 10,
-                                      ),
-                                    ),
                                 ],
                               ),
                             ),
@@ -879,14 +864,13 @@ class _BookingModalState extends State<_BookingModal> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text("Rentang Waktu $_sessionsCount Sesi Terblokir ($userTz):", style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11)),
+                                Text("Rentang Waktu $_sessionsCount Sesi Terblokir (WIB):", style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11)),
                                 const SizedBox(height: 2),
                                 Text(
-                                  TimezoneService.instance.calculateTimeRange(
+                                  TimezoneService.instance.calculateTimeRangeWib(
                                     startWib: _selectedSlotWib!,
                                     durationMinutesPerSession: widget.service.durationMinutes,
                                     sessionsCount: _sessionsCount,
-                                    targetTz: userTz,
                                   ),
                                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
                                 ),
