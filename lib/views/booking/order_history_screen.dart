@@ -6,8 +6,8 @@ import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
 import '../../services/db_helper.dart';
 import '../../services/auth_service.dart';
+import '../../services/blockchain_service.dart';
 import '../../services/timezone_service.dart';
-import '../live_chat/reader_chat_screen.dart';
 
 class OrderHistoryScreen extends StatefulWidget {
   const OrderHistoryScreen({super.key});
@@ -46,6 +46,39 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
         });
       }
     }
+  }
+
+  Future<void> _verifyChainIntegrity() async {
+    final res = await BlockchainService.instance.verifyChainIntegrity();
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.cardSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(
+              res['valid'] == true ? Icons.verified : Icons.warning_amber,
+              color: res['valid'] == true ? AppColors.successEmerald : AppColors.errorCrimson,
+            ),
+            const SizedBox(width: 10),
+            const Text("Verifikasi Destiny Chain", style: TextStyle(color: Colors.white, fontSize: 16)),
+          ],
+        ),
+        content: Text(
+          res['message'] as String? ?? "Integritas blockchain terverifikasi.",
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonPurple),
+            child: const Text("Tutup"),
+          ),
+        ],
+      ),
+    );
   }
 
   // Deterministic Cryptographic Block generator for each session
@@ -90,6 +123,13 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
           icon: const Icon(Icons.arrow_back, color: AppColors.brightLavender),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.verified_user_outlined, color: AppColors.celestialCyan),
+            tooltip: "Verifikasi Blockchain",
+            onPressed: _verifyChainIntegrity,
+          ),
+        ],
       ),
       body: SafeArea(
         child: _isLoading
@@ -382,25 +422,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                                               ],
                                             ),
                                           ),
-                                          const SizedBox(height: 12),
-
-                                          // Roomchat button
-                                          ElevatedButton.icon(
-                                            onPressed: () {
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (_) => ReaderRoomchatScreen(booking: item),
-                                                ),
-                                              );
-                                            },
-                                            icon: const Icon(Icons.chat_bubble_outline, size: 15),
-                                            label: const Text("Buka Sesi Chat WhatsApp"),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppColors.neonPurple,
-                                              minimumSize: const Size.fromHeight(38),
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                            ),
+                                          const SizedBox(height: 10),
+                                          const Text(
+                                            "🔒 Sertifikat blockchain ini tersimpan permanen. Sesi chat hanya aktif di halaman Layanan untuk pesanan terbaru selama 3 hari (H+3).",
+                                            style: TextStyle(color: AppColors.textMuted, fontSize: 11, height: 1.35),
                                           ),
                                         ],
                                       ],

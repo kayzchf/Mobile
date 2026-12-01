@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
+import '../../services/auth_service.dart';
+import '../../services/blockchain_service.dart';
 import '../../services/db_helper.dart';
 import '../../services/timezone_service.dart';
 import '../../services/online_cloud_service.dart';
@@ -56,6 +58,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // 1. Save / Update booking to database as CONFIRMED
       final confirmedBooking = widget.booking.copyWith(paymentStatus: 'CONFIRMED');
       await DatabaseHelper.instance.insertBooking(confirmedBooking);
+
+      // Record immutable blockchain proof for service order history
+      try {
+        final user = AuthService.instance.currentUser;
+        await BlockchainService.instance.recordReadingCertificate(
+          bookingId: confirmedBooking.id,
+          userId: confirmedBooking.userId,
+          serviceTitle: confirmedBooking.serviceTitle,
+          clientName: user?.username ?? "Tamu Arcanova",
+          cardsDrawn: const ["Destiny Seal"],
+          spiritualSummary: "Booking ${confirmedBooking.serviceTitle} (${confirmedBooking.sessionDate} ${confirmedBooking.sessionTimeWib} WIB)",
+        );
+      } catch (_) {}
 
       // Sync to Cloud PostgreSQL database
       OnlineCloudService.instance.syncBookingToCloud(confirmedBooking);

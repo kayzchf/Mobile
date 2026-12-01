@@ -46,7 +46,7 @@ class NotificationService {
         const mainChannel = AndroidNotificationChannel(
           'arcanova_channel_main',
           'Arcanova Alerts',
-          description: 'Pemberitahuan sesi pembacaan tarot dan feng shui harian',
+          description: 'Pemberitahuan sesi pembacaan tarot dan Soul Insight harian',
           importance: Importance.max,
           enableVibration: true,
           playSound: true,
@@ -95,7 +95,7 @@ class NotificationService {
     const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'arcanova_channel_main',
       'Arcanova Alerts',
-      channelDescription: 'Pemberitahuan sesi pembacaan tarot dan feng shui harian',
+      channelDescription: 'Pemberitahuan sesi pembacaan tarot dan Soul Insight harian',
       importance: Importance.max,
       priority: Priority.high,
       icon: '@mipmap/ic_launcher',
@@ -173,12 +173,14 @@ class NotificationService {
     }
   }
 
-  // Daily Morning Feng Shui Notification
-  Future<void> sendDailyFengShuiNotification() async {
+  // Daily Soul Insight Notification
+  Future<void> sendDailySoulInsightNotification() async {
     await showNotification(
       id: 999,
-      title: '☯️ Panduan Feng Shui Pagi Ini Sudah Terbit!',
-      body: 'Warna keberuntunganmu hari ini: Ungu Indigo & Perak Mistik. Arah energi: Timur Laut. Yuk buka Arcanova untuk cek panduan selengkapnya!',
+      title: '✨ Soul Insight AI Hari Ini Siap Membimbingmu!',
+      body: 'Pilih mood dan ceritakan harimu di Arcanova untuk mendapat rekomendasi pakaian, makanan, dan aktivitas dari AI.',
     );
   }
+
+  Future<void> sendDailyFengShuiNotification() => sendDailySoulInsightNotification();
 }

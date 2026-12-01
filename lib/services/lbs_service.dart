@@ -3,6 +3,28 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+class DeviceLocationInfo {
+  final double? distanceKm;
+  final String? cityName;
+  final double? latitude;
+  final double? longitude;
+  final bool isAuraZone;
+  final String? errorMessage;
+  final bool permissionDeniedForever;
+  final bool locationServiceDisabled;
+
+  const DeviceLocationInfo({
+    this.distanceKm,
+    this.cityName,
+    this.latitude,
+    this.longitude,
+    this.isAuraZone = false,
+    this.errorMessage,
+    this.permissionDeniedForever = false,
+    this.locationServiceDisabled = false,
+  });
+}
+
 class LbsService {
   static final LbsService instance = LbsService._init();
   LbsService._init();
@@ -35,78 +57,136 @@ class LbsService {
     return true;
   }
 
-  // Get current device position
+  // Get current device position (fresh GPS fix first, fallback to last known position)
   Future<Position?> getCurrentPosition() async {
     try {
       final hasPermission = await handleLocationPermission();
       if (!hasPermission) return null;
 
-      return await Geolocator.getCurrentPosition(
+      try {
+        return await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 15),
+          ),
+        );
+      } catch (_) {
+        return await Geolocator.getLastKnownPosition();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches real device GPS coordinates, exact distance to Malioboro Sanctuary,
+  /// and reverse-geocoded city name in a single consistent reading.
+  Future<DeviceLocationInfo> getDeviceLocationInfo() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      return const DeviceLocationInfo(
+        locationServiceDisabled: true,
+        errorMessage: "GPS perangkat tidak aktif. Aktifkan Lokasi (GPS) untuk menghitung jarak sebenarnya.",
+      );
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied) {
+        return const DeviceLocationInfo(
+          errorMessage: "Izin lokasi ditolak. Izinkan akses lokasi agar jarak GPS perangkat dapat dihitung.",
+        );
+      }
+    }
+
+    if (permission == LocationPermission.deniedForever) {
+      return const DeviceLocationInfo(
+        permissionDeniedForever: true,
+        errorMessage: "Izin lokasi ditolak permanen. Buka Pengaturan Aplikasi untuk mengaktifkan izin lokasi.",
+      );
+    }
+
+    Position? pos;
+    try {
+      pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 7),
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
         ),
       );
     } catch (_) {
-      return null;
+      pos = await Geolocator.getLastKnownPosition();
     }
-  }
 
-  // Calculate distance in kilometers to Malioboro Sanctuary
-  Future<double?> getDistanceToSanctuaryKm() async {
-    try {
-      final pos = await getCurrentPosition();
-      if (pos == null) return null;
-
-      final meters = Geolocator.distanceBetween(
-        pos.latitude,
-        pos.longitude,
-        malioboroLat,
-        malioboroLng,
+    if (pos == null) {
+      return const DeviceLocationInfo(
+        errorMessage: "Sinyal GPS belum ditemukan. Pastikan GPS aktif dan coba muat ulang.",
       );
-
-      return double.parse((meters / 1000.0).toStringAsFixed(2));
-    } catch (_) {
-      return null;
     }
+
+    final meters = Geolocator.distanceBetween(
+      pos.latitude,
+      pos.longitude,
+      malioboroLat,
+      malioboroLng,
+    );
+    final distanceKm = double.parse((meters / 1000.0).toStringAsFixed(2));
+    final cityName = await _reverseGeocode(pos.latitude, pos.longitude);
+
+    return DeviceLocationInfo(
+      distanceKm: distanceKm,
+      cityName: cityName,
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      isAuraZone: distanceKm <= 1.5,
+    );
   }
 
-  // Get User's City and Province using OpenStreetMap Nominatim Reverse Geocoding API
-  // Link API: https://nominatim.openstreetmap.org/reverse
-  Future<String> getCurrentCityName() async {
+  Future<String> _reverseGeocode(double lat, double lng) async {
     try {
-      final pos = await getCurrentPosition();
-      if (pos == null) {
-        return "Kota Semarang, Jawa Tengah (Estimasi)";
-      }
-
-      // Check if running on default Android emulator location (Mountain View, California)
-      if ((pos.latitude - 37.42).abs() < 0.1 && (pos.longitude - (-122.08)).abs() < 0.1) {
-        return "Kota Semarang, Jawa Tengah (Mode Emulator)";
-      }
-
       final url = Uri.parse(
-        'https://nominatim.openstreetmap.org/reverse?format=json&lat=${pos.latitude}&lon=${pos.longitude}&zoom=10&addressdetails=1',
+        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lng&zoom=12&addressdetails=1',
       );
 
       final response = await http.get(
         url,
         headers: {'User-Agent': 'ArcanovaTarotApp/1.0 (contact@arcanova.com)'},
-      ).timeout(const Duration(seconds: 5));
+      ).timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final addr = data['address'] as Map<String, dynamic>?;
         if (addr != null) {
-          final city = addr['city'] ?? addr['town'] ?? addr['county'] ?? addr['municipality'] ?? addr['city_district'] ?? "Kota Terdeteksi";
-          final state = addr['state'] ?? addr['region'] ?? addr['province'] ?? "Indonesia";
-          return "$city, $state";
+          final city = addr['city'] ??
+              addr['town'] ??
+              addr['county'] ??
+              addr['municipality'] ??
+              addr['city_district'] ??
+              addr['suburb'] ??
+              addr['village'];
+          final state = addr['state'] ?? addr['region'] ?? addr['province'] ?? addr['country'];
+          if (city != null && state != null) {
+            return "$city, $state";
+          }
+          if (city != null) return city.toString();
+          if (state != null) return state.toString();
         }
       }
-      return "Kota Semarang, Jawa Tengah";
-    } catch (_) {
-      return "Kota Semarang, Jawa Tengah";
-    }
+    } catch (_) {}
+
+    return "GPS: ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}";
+  }
+
+  // Calculate distance in kilometers to Malioboro Sanctuary
+  Future<double?> getDistanceToSanctuaryKm() async {
+    final info = await getDeviceLocationInfo();
+    return info.distanceKm;
+  }
+
+  // Get User's City and Province using OpenStreetMap Nominatim Reverse Geocoding API
+  Future<String?> getCurrentCityName() async {
+    final info = await getDeviceLocationInfo();
+    return info.cityName;
   }
 
   // Check if user is within the "Secret Astral Aura" radius (< 1.5 km)
@@ -126,4 +206,8 @@ class LbsService {
       await launchUrl(googleMapsUrl, mode: LaunchMode.externalApplication);
     }
   }
+
+  Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
+
+  Future<bool> openAppSettings() => Geolocator.openAppSettings();
 }

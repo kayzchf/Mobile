@@ -4,13 +4,13 @@ import 'package:postgres/postgres.dart';
 import '../models/feedback_model.dart';
 import '../models/blockchain_block.dart';
 import '../models/booking_model.dart';
+import '../models/user_model.dart';
 
 class OnlineCloudService {
   static final OnlineCloudService instance = OnlineCloudService._init();
   OnlineCloudService._init();
 
-  // PostgreSQL Database Configuration (pgAdmin di Laptop)
-  // Memenuhi Kriteria Tugas: "Terkoneksi database / penyimpanan lokal dan online (PostgreSQL)"
+  // PostgreSQL Database Configuration
   static const String pgUser = "postgres";
   static const String pgPassword = "kaylaneza";
   static const String pgDatabase = "arcanova_db";
@@ -126,10 +126,31 @@ class OnlineCloudService {
           session_date VARCHAR(20) NOT NULL,
           session_time VARCHAR(20) NOT NULL,
           sessions_count INT DEFAULT 1,
+          duration_minutes INT DEFAULT 30,
           total_price NUMERIC(15, 2) NOT NULL,
           currency VARCHAR(10) NOT NULL,
           payment_status VARCHAR(20) DEFAULT 'CONFIRMED',
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+      ''');
+      await connection.execute(
+        'ALTER TABLE cloud_bookings ADD COLUMN IF NOT EXISTS duration_minutes INT DEFAULT 30;',
+      );
+
+      await connection.execute('''
+        CREATE TABLE IF NOT EXISTS cloud_users (
+          id SERIAL PRIMARY KEY,
+          username VARCHAR(100) UNIQUE NOT NULL,
+          email VARCHAR(150) UNIQUE NOT NULL,
+          password_hash VARCHAR(128) NOT NULL,
+          birth_date VARCHAR(20) NOT NULL,
+          timezone_pref VARCHAR(30) NOT NULL,
+          avatar_url TEXT DEFAULT '',
+          avatar_gender VARCHAR(20) DEFAULT 'male',
+          role VARCHAR(20) DEFAULT 'client',
+          currency_pref VARCHAR(10) DEFAULT 'IDR',
+          biometric_enabled INT DEFAULT 1,
+          created_at VARCHAR(50) NOT NULL
         );
       ''');
 
@@ -144,6 +165,102 @@ class OnlineCloudService {
         );
       ''');
     } catch (_) {}
+  }
+
+  // 0. Sync Registered / Updated User Account to Online PostgreSQL Database (pgAdmin)
+  Future<bool> syncUserToCloud(UserModel user) async {
+    Connection? conn;
+    try {
+      conn = await _getConnection();
+      if (conn != null) {
+        await conn.execute(
+          Sql.named(
+            'INSERT INTO cloud_users (username, email, password_hash, birth_date, timezone_pref, avatar_url, avatar_gender, role, currency_pref, biometric_enabled, created_at) '
+            'VALUES (@username, @email, @hash, @birth, @tz, @avatar, @gender, @role, @currency, @bio, @created) '
+            'ON CONFLICT (username) DO UPDATE SET '
+            'email = EXCLUDED.email, password_hash = EXCLUDED.password_hash, birth_date = EXCLUDED.birth_date, '
+            'timezone_pref = EXCLUDED.timezone_pref, avatar_gender = EXCLUDED.avatar_gender, '
+            'currency_pref = EXCLUDED.currency_pref, biometric_enabled = EXCLUDED.biometric_enabled',
+          ),
+          parameters: {
+            'username': user.username.trim(),
+            'email': user.email.trim().toLowerCase(),
+            'hash': user.passwordHash,
+            'birth': user.birthDate,
+            'tz': user.timezonePref,
+            'avatar': user.avatarUrl,
+            'gender': user.avatarGender,
+            'role': user.role,
+            'currency': user.currencyPref,
+            'bio': user.biometricEnabled ? 1 : 0,
+            'created': user.createdAt,
+          },
+        );
+        return true;
+      }
+    } catch (_) {
+    } finally {
+      await conn?.close();
+    }
+    return false;
+  }
+
+  Future<UserModel?> fetchUserFromCloud(String identifier) async {
+    Connection? conn;
+    try {
+      conn = await _getConnection();
+      if (conn != null) {
+        final clean = identifier.trim().toLowerCase();
+        final result = await conn.execute(
+          Sql.named(
+            'SELECT id, username, email, password_hash, birth_date, timezone_pref, avatar_url, avatar_gender, role, currency_pref, biometric_enabled, created_at '
+            'FROM cloud_users '
+            'WHERE LOWER(username) = @id OR LOWER(email) = @id '
+            'LIMIT 1',
+          ),
+          parameters: {'id': clean},
+        );
+        if (result.isNotEmpty) {
+          final row = result.first;
+          return UserModel(
+            id: row[0] as int?,
+            username: row[1] as String,
+            email: row[2] as String,
+            passwordHash: row[3] as String,
+            birthDate: row[4] as String,
+            timezonePref: (row[5] as String?) ?? 'WIB',
+            avatarUrl: (row[6] as String?) ?? '',
+            avatarGender: (row[7] as String?) ?? 'male',
+            role: (row[8] as String?) ?? 'client',
+            currencyPref: (row[9] as String?) ?? 'IDR',
+            biometricEnabled: ((row[10] as int?) ?? 1) != 0,
+            createdAt: row[11]?.toString(),
+          );
+        }
+      }
+    } catch (_) {
+    } finally {
+      await conn?.close();
+    }
+    return null;
+  }
+
+  Future<bool> deleteUserFromCloud(String username) async {
+    Connection? conn;
+    try {
+      conn = await _getConnection();
+      if (conn != null) {
+        await conn.execute(
+          Sql.named('DELETE FROM cloud_users WHERE LOWER(username) = @u'),
+          parameters: {'u': username.trim().toLowerCase()},
+        );
+        return true;
+      }
+    } catch (_) {
+    } finally {
+      await conn?.close();
+    }
+    return false;
   }
 
   // 1. Sync Course Feedback to Online PostgreSQL Database (pgAdmin)
@@ -253,8 +370,8 @@ class OnlineCloudService {
       if (conn != null) {
         await conn.execute(
           Sql.named(
-            'INSERT INTO cloud_bookings (booking_id, user_id, service_title, session_date, session_time, sessions_count, total_price, currency, payment_status) '
-            'VALUES (@id, @uid, @service, @date, @time, @count, @price, @currency, @status) '
+            'INSERT INTO cloud_bookings (booking_id, user_id, service_title, session_date, session_time, sessions_count, duration_minutes, total_price, currency, payment_status) '
+            'VALUES (@id, @uid, @service, @date, @time, @count, @duration, @price, @currency, @status) '
             'ON CONFLICT (booking_id) DO UPDATE SET payment_status = @status',
           ),
           parameters: {
@@ -264,6 +381,7 @@ class OnlineCloudService {
             'date': booking.sessionDate,
             'time': booking.sessionTimeWib,
             'count': booking.sessionsCount,
+            'duration': booking.durationMinutes,
             'price': booking.totalPrice,
             'currency': booking.currencyUsed,
             'status': booking.paymentStatus,
@@ -367,27 +485,30 @@ class OnlineCloudService {
   }
 
   // 5. Fetch Booked Slots from Cloud to Prevent Redundancy Across Devices
-  Future<List<String>> fetchBookedSlotsForDate(String date) async {
+  Future<List<Map<String, dynamic>>> fetchBookedSlotDetailsForDate(String date) async {
     Connection? conn;
     try {
       conn = await _getConnection();
       if (conn != null) {
         final result = await conn.execute(
           Sql.named(
-            'SELECT session_time, sessions_count '
+            'SELECT session_time, sessions_count, COALESCE(duration_minutes, 30) '
             'FROM cloud_bookings '
             'WHERE session_date = @sdate AND payment_status != \'CANCELLED\'',
           ),
           parameters: {'sdate': date},
         );
-        final bookedSlots = <String>[];
+        final bookedSlots = <Map<String, dynamic>>[];
         for (final row in result) {
           final start = row[0] as String?;
           final count = (row[1] as int?) ?? 1;
+          final duration = (row[2] as int?) ?? 30;
           if (start != null) {
-            // Add slot and consecutive slots
-            bookedSlots.add(start);
-            // We can also let DatabaseHelper compute the consecutive slots
+            bookedSlots.add({
+              'session_time': start,
+              'sessions_count': count,
+              'duration_minutes': duration,
+            });
           }
         }
         return bookedSlots;
@@ -397,6 +518,14 @@ class OnlineCloudService {
       await conn?.close();
     }
     return [];
+  }
+
+  Future<List<String>> fetchBookedSlotsForDate(String date) async {
+    final details = await fetchBookedSlotDetailsForDate(date);
+    return details
+        .map((e) => e['session_time'] as String?)
+        .whereType<String>()
+        .toList();
   }
 
   // Diagnostic Test for Presentation

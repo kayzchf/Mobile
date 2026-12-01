@@ -3,7 +3,6 @@ import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
 import '../../services/notification_service.dart';
 import '../../services/timezone_service.dart';
-import '../live_chat/reader_chat_screen.dart';
 import '../main_navigation.dart';
 
 class SessionWaitingScreen extends StatefulWidget {
@@ -171,30 +170,31 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 28),
-
-              // 1. Direct WhatsApp Style Chat with Tarot Reader Button
-              ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ReaderChatScreen(initialBooking: widget.booking),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.cardSurface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.35)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.chat_bubble_outline, color: AppColors.brightLavender, size: 22),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        "Tombol chat dengan Tarot Reader (FAB) akan otomatis muncul di halaman Layanan saat Reader memulai sesi konsultasimu.",
+                        style: TextStyle(color: AppColors.shimmerSilver, fontSize: 12, height: 1.35),
+                      ),
                     ),
-                  );
-                },
-                icon: const Icon(Icons.chat_bubble_outline),
-                label: const Text("Mulai Chat dengan Reader (WA Style)"),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.neonPurple,
-                  minimumSize: const Size.fromHeight(50),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ],
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 24),
 
-              // 2. Back to Home Button
-              OutlinedButton.icon(
+              // Back to Home Button
+              ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pushAndRemoveUntil(
                     context,
@@ -202,11 +202,11 @@ class _SessionWaitingScreenState extends State<SessionWaitingScreen> {
                     (route) => false,
                   );
                 },
-                icon: const Icon(Icons.home, color: AppColors.shimmerSilver),
-                label: const Text("Kembali ke Beranda", style: TextStyle(color: Colors.white)),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  side: BorderSide(color: AppColors.mysticViolet.withValues(alpha: 0.5)),
+                icon: const Icon(Icons.home),
+                label: const Text("Kembali ke Beranda"),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.neonPurple,
+                  minimumSize: const Size.fromHeight(50),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 ),
               ),

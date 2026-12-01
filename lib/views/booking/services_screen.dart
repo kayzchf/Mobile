@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../models/booking_model.dart';
@@ -16,23 +17,37 @@ class ServicesScreen extends StatefulWidget {
   State<ServicesScreen> createState() => _ServicesScreenState();
 }
 
-class _ServicesScreenState extends State<ServicesScreen> {
+class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObserver {
   final List<TarotService> _services = TarotService.defaultServices;
   int? _expandedServiceId = 1; // Default first service expanded
   bool _hasActiveBookings = false;
   BookingModel? _activeReadyBooking;
-  final int _unreadReaderCount = 1; // Unread message badge from Reader
+  int _unreadReaderCount = 0;
+  Timer? _chatPollTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkActiveBookings();
     CurrencyService.instance.addListener(_onCurrencyChanged);
     AuthService.instance.addListener(_checkActiveBookings);
+    _chatPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted) _checkActiveBookings();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _checkActiveBookings();
+    }
   }
 
   @override
   void dispose() {
+    _chatPollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     CurrencyService.instance.removeListener(_onCurrencyChanged);
     AuthService.instance.removeListener(_checkActiveBookings);
     super.dispose();
@@ -43,23 +58,38 @@ class _ServicesScreenState extends State<ServicesScreen> {
   }
 
   Future<void> _checkActiveBookings() async {
+    await DatabaseHelper.instance.cleanupExpiredChatsH3();
     final user = AuthService.instance.currentUser;
     if (user != null && user.id != null) {
       final bookings = await DatabaseHelper.instance.getUserBookings(user.id!);
-      final confirmed = bookings.where((b) => b.paymentStatus == 'CONFIRMED').toList();
+      final confirmed = bookings
+          .where((b) =>
+              b.paymentStatus == 'CONFIRMED' &&
+              !DatabaseHelper.instance.isExpiredH3(b.sessionDate))
+          .toList();
+
       BookingModel? readyBooking;
-      for (final b in confirmed) {
-        // Chat button only appears when tarot reader has initiated/opened the chat first
-        final initiated = await DatabaseHelper.instance.isChatInitiatedByReader(b.id);
+      int unreadCount = 0;
+
+      // Only show chat for the latest active booking once the reader starts that session
+      if (confirmed.isNotEmpty) {
+        final latestBooking = confirmed.first;
+        final initiated = await DatabaseHelper.instance.isChatInitiatedByReader(latestBooking.id);
         if (initiated) {
-          readyBooking = b;
-          break;
+          readyBooking = latestBooking;
+          final chats = await DatabaseHelper.instance.getReaderChats(latestBooking.id);
+          final lastUserIdx = chats.lastIndexWhere((m) => m['sender'] == 'user');
+          unreadCount = lastUserIdx == -1
+              ? chats.where((m) => m['sender'] == 'reader').length
+              : chats.sublist(lastUserIdx + 1).where((m) => m['sender'] == 'reader').length;
         }
       }
+
       if (mounted) {
         setState(() {
           _activeReadyBooking = readyBooking;
           _hasActiveBookings = readyBooking != null;
+          _unreadReaderCount = unreadCount;
         });
       }
     } else {
@@ -67,6 +97,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
         setState(() {
           _activeReadyBooking = null;
           _hasActiveBookings = false;
+          _unreadReaderCount = 0;
         });
       }
     }
@@ -131,6 +162,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                 ],
               ),
               child: Badge(
+                isLabelVisible: _unreadReaderCount > 0,
                 label: Text("$_unreadReaderCount"),
                 backgroundColor: AppColors.errorCrimson,
                 textColor: Colors.white,
@@ -281,12 +313,14 @@ class _ServicesScreenState extends State<ServicesScreen> {
                           children: [
                             const Icon(Icons.nightlight_round, size: 14, color: AppColors.brightLavender),
                             const SizedBox(width: 6),
-                            Text(
-                              "Jadwal Buka: 21.00 - 03.00 WIB (Interval 30 Menit)",
-                              style: TextStyle(
-                                color: AppColors.brightLavender.withValues(alpha: 0.9),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                "Jadwal Buka: 00.00 - 03.00 & 21.00 - 00.00 WIB (Interval 30 Menit)",
+                                style: TextStyle(
+                                  color: AppColors.brightLavender.withValues(alpha: 0.9),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -511,11 +545,38 @@ class _BookingModal extends StatefulWidget {
 
 class _BookingModalState extends State<_BookingModal> {
   int _sessionsCount = 1;
-  DateTime? _selectedDate = DateTime.now().add(const Duration(days: 1));
+  DateTime? _selectedDate = DateTime.now();
   String? _selectedSlotWib;
   int _reminderMinutes = 10;
   List<String> _bookedSlots = [];
   bool _isLoadingSlots = false;
+
+  int get _blocksNeeded => TimezoneService.calculateBlocksNeeded(
+        widget.service.durationMinutes,
+        _sessionsCount,
+      );
+
+  bool _isSlotSelectionStillValid(String? startWib, int sessionsCount) {
+    if (startWib == null || _selectedDate == null) return false;
+    final now = DateTime.now();
+    final showS1 = TimezoneService.instance.shouldShowSession1ForDate(_selectedDate!, now);
+    final isS1Slot = TimezoneService.session1Slots.any((s) => s['wib'] == startWib);
+    if (isS1Slot && !showS1) return false;
+
+    final needed = TimezoneService.calculateBlocksNeeded(
+      widget.service.durationMinutes,
+      sessionsCount,
+    );
+    final chain = TimezoneService.instance.getSlotsForSession(
+      startWib,
+      sessionsCount,
+      durationMinutesPerSession: widget.service.durationMinutes,
+    );
+    if (chain.length < needed) return false;
+    return !chain.any((s) =>
+        _bookedSlots.contains(s) ||
+        TimezoneService.instance.isSlotMissed(s, _selectedDate!, now));
+  }
 
   @override
   void initState() {
@@ -672,17 +733,40 @@ class _BookingModalState extends State<_BookingModal> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text("$_sessionsCount Sesi Konsultasi (${_sessionsCount * widget.service.durationMinutes} Menit)", style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                        Expanded(
+                          child: Text(
+                            "$_sessionsCount Sesi (${_sessionsCount * widget.service.durationMinutes} Menit • $_blocksNeeded Blok @ 30 mnt)",
+                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
                         Row(
                           children: [
                             IconButton(
                               icon: const Icon(Icons.remove_circle_outline, color: AppColors.brightLavender),
-                              onPressed: _sessionsCount > 1 ? () => setState(() => _sessionsCount--) : null,
+                              onPressed: _sessionsCount > 1
+                                  ? () {
+                                      setState(() {
+                                        _sessionsCount--;
+                                        if (!_isSlotSelectionStillValid(_selectedSlotWib, _sessionsCount)) {
+                                          _selectedSlotWib = null;
+                                        }
+                                      });
+                                    }
+                                  : null,
                             ),
                             Text("$_sessionsCount", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
                             IconButton(
                               icon: const Icon(Icons.add_circle_outline, color: AppColors.celestialCyan),
-                              onPressed: _sessionsCount < 6 ? () => setState(() => _sessionsCount++) : null,
+                              onPressed: _sessionsCount < 6
+                                  ? () {
+                                      setState(() {
+                                        _sessionsCount++;
+                                        if (!_isSlotSelectionStillValid(_selectedSlotWib, _sessionsCount)) {
+                                          _selectedSlotWib = null;
+                                        }
+                                      });
+                                    }
+                                  : null,
                             ),
                           ],
                         ),
@@ -730,125 +814,195 @@ class _BookingModalState extends State<_BookingModal> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text("Buka 21.00 - 03.00 WIB • Tampilan otomatis disesuaikan ke $userTz:", style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                  const SizedBox(height: 10),
+                  Text(
+                    "Interval 30 menit • $_blocksNeeded blok dibutuhkan untuk layanan ini ($userTz):",
+                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+                  ),
+                  const SizedBox(height: 12),
 
-                  // Interactive Time Slot Cards with Multi-Session Auto Blocking
+                  // Interactive Time Slot Cards split into Sesi 1 (00:00-03:00) & Sesi 2 (21:00-00:00)
                   Builder(
                     builder: (context) {
+                      final now = DateTime.now();
+                      final selDate = _selectedDate ?? now;
+                      final showSession1 = TimezoneService.instance.shouldShowSession1ForDate(selDate, now);
                       final selectedCoveredSlots = _selectedSlotWib != null
-                          ? TimezoneService.instance.getSlotsForSession(_selectedSlotWib!, _sessionsCount)
+                          ? TimezoneService.instance.getSlotsForSession(
+                              _selectedSlotWib!,
+                              _sessionsCount,
+                              durationMinutesPerSession: widget.service.durationMinutes,
+                            )
                           : <String>[];
 
-                      return Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: TimezoneService.sessionSlots.map((slot) {
-                          final slotWib = slot['wib']!;
-                          final icon = slot['icon']!;
-                          final period = slot['period']!;
-                          final isBooked = _bookedSlots.contains(slotWib);
-
-                          // Check if picking this slot as start would cause a collision or overflow
-                          final prospectiveChain = TimezoneService.instance.getSlotsForSession(slotWib, _sessionsCount);
-                          final hasConflict = prospectiveChain.length < _sessionsCount ||
-                              prospectiveChain.any((s) => _bookedSlots.contains(s));
-
-                          final isPartOfSelected = selectedCoveredSlots.contains(slotWib);
-                          final sessionIndex = isPartOfSelected ? (selectedCoveredSlots.indexOf(slotWib) + 1) : 0;
-                          final isStartSlot = _selectedSlotWib == slotWib;
-                          final userTimeFormatted = TimezoneService.instance.convertFromWib(slotWib, userTz);
-
-                          final bool isDisabled = isBooked || (hasConflict && !isPartOfSelected);
-
-                          return InkWell(
-                            onTap: isDisabled ? null : () => setState(() => _selectedSlotWib = slotWib),
-                            borderRadius: BorderRadius.circular(16),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              width: (MediaQuery.of(context).size.width - 56) / 2, // 2 columns
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      Widget buildSessionSection(String title, List<Map<String, String>> slots) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                               decoration: BoxDecoration(
-                                color: isBooked
-                                    ? AppColors.voidBlack.withValues(alpha: 0.5)
-                                    : isPartOfSelected
-                                        ? AppColors.neonPurple.withValues(alpha: 0.45)
-                                        : isDisabled
-                                            ? const Color(0xFF161224).withValues(alpha: 0.6)
-                                            : AppColors.cardSurfaceLight,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: isBooked
-                                      ? Colors.white10
-                                      : isStartSlot
-                                          ? AppColors.celestialCyan
-                                          : isPartOfSelected
-                                              ? AppColors.brightLavender
-                                              : isDisabled
-                                                  ? Colors.white12
-                                                  : AppColors.mysticViolet.withValues(alpha: 0.3),
-                                  width: isPartOfSelected ? 2 : 1,
+                                color: AppColors.deepSpace,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.35)),
+                              ),
+                              child: Text(
+                                title,
+                                style: const TextStyle(
+                                  color: AppColors.celestialCyan,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(icon, style: const TextStyle(fontSize: 16)),
-                                      Text(
-                                        isBooked
-                                            ? "Penuh"
-                                            : isPartOfSelected
-                                                ? "Sesi $sessionIndex/$_sessionsCount"
-                                                : hasConflict
-                                                    ? "Bentrok"
-                                                    : period,
-                                        style: TextStyle(
-                                          color: isBooked
-                                              ? AppColors.errorCrimson
+                            ),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final itemWidth = (constraints.maxWidth - 10) / 2;
+                                return Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: slots.map((slot) {
+                                    final slotWib = slot['wib']!;
+                                    final icon = slot['icon']!;
+                                    final isMissed = TimezoneService.instance.isSlotMissed(slotWib, selDate, now);
+                                    final isBooked = _bookedSlots.contains(slotWib);
+
+                                    final prospectiveChain = TimezoneService.instance.getSlotsForSession(
+                                      slotWib,
+                                      _sessionsCount,
+                                      durationMinutesPerSession: widget.service.durationMinutes,
+                                    );
+                                    final hasConflict = prospectiveChain.length < _blocksNeeded ||
+                                        prospectiveChain.any((s) =>
+                                            _bookedSlots.contains(s) ||
+                                            TimezoneService.instance.isSlotMissed(s, selDate, now));
+
+                                    final isPartOfSelected = selectedCoveredSlots.contains(slotWib);
+                                    final blockIndex = isPartOfSelected ? (selectedCoveredSlots.indexOf(slotWib) + 1) : 0;
+                                    final isStartSlot = _selectedSlotWib == slotWib;
+                                    final slotRangeFormatted = TimezoneService.instance.formatSlotRange(slotWib, userTz);
+
+                                    final bool isDisabled = isMissed || isBooked || (hasConflict && !isPartOfSelected);
+
+                                    String statusLabel;
+                                    Color statusColor;
+                                    if (isMissed) {
+                                      statusLabel = "Terlewat";
+                                      statusColor = AppColors.textMuted;
+                                    } else if (isBooked) {
+                                      statusLabel = "Penuh";
+                                      statusColor = AppColors.errorCrimson;
+                                    } else if (isPartOfSelected) {
+                                      statusLabel = "Blok $blockIndex/$_blocksNeeded";
+                                      statusColor = AppColors.celestialCyan;
+                                    } else if (hasConflict) {
+                                      statusLabel = "Bentrok";
+                                      statusColor = AppColors.warningOrange;
+                                    } else {
+                                      statusLabel = "Tersedia";
+                                      statusColor = AppColors.shimmerSilver;
+                                    }
+
+                                    return InkWell(
+                                      onTap: isDisabled ? null : () => setState(() => _selectedSlotWib = slotWib),
+                                      borderRadius: BorderRadius.circular(16),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(milliseconds: 200),
+                                        width: itemWidth,
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                        decoration: BoxDecoration(
+                                          color: (isMissed || isBooked)
+                                              ? AppColors.voidBlack.withValues(alpha: 0.5)
                                               : isPartOfSelected
-                                                  ? AppColors.celestialCyan
-                                                  : hasConflict
-                                                      ? AppColors.warningOrange
-                                                      : AppColors.shimmerSilver,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
+                                                  ? AppColors.neonPurple.withValues(alpha: 0.45)
+                                                  : isDisabled
+                                                      ? const Color(0xFF161224).withValues(alpha: 0.6)
+                                                      : AppColors.cardSurfaceLight,
+                                          borderRadius: BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color: (isMissed || isBooked)
+                                                ? Colors.white10
+                                                : isStartSlot
+                                                    ? AppColors.celestialCyan
+                                                    : isPartOfSelected
+                                                        ? AppColors.brightLavender
+                                                        : isDisabled
+                                                            ? Colors.white12
+                                                            : AppColors.mysticViolet.withValues(alpha: 0.3),
+                                            width: isPartOfSelected ? 2 : 1,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                              children: [
+                                                Text(icon, style: const TextStyle(fontSize: 15)),
+                                                Text(
+                                                  statusLabel,
+                                                  style: TextStyle(
+                                                    color: statusColor,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              "$slotRangeFormatted $userTz",
+                                              style: TextStyle(
+                                                color: (isMissed || isBooked || (isDisabled && !isPartOfSelected))
+                                                    ? AppColors.textMuted
+                                                    : Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                                decoration: (isMissed || isBooked) ? TextDecoration.lineThrough : null,
+                                              ),
+                                            ),
+                                            if (userTz != 'WIB')
+                                              Text(
+                                                "(${TimezoneService.instance.formatSlotRange(slotWib, 'WIB')} WIB)",
+                                                style: TextStyle(
+                                                  color: (isMissed || isBooked)
+                                                      ? AppColors.textMuted
+                                                      : AppColors.shimmerSilver.withValues(alpha: 0.7),
+                                                  fontSize: 10,
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    userTimeFormatted,
-                                    style: TextStyle(
-                                      color: isBooked || (isDisabled && !isPartOfSelected)
-                                          ? AppColors.textMuted
-                                          : Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      decoration: isBooked ? TextDecoration.lineThrough : null,
-                                    ),
-                                  ),
-                                  if (userTz != 'WIB')
-                                    Text(
-                                      "($slotWib WIB)",
-                                      style: TextStyle(
-                                        color: isBooked ? AppColors.textMuted : AppColors.shimmerSilver.withValues(alpha: 0.7),
-                                        fontSize: 10,
-                                      ),
-                                    ),
-                                ],
-                              ),
+                                    );
+                                  }).toList(),
+                                );
+                              },
                             ),
-                          );
-                        }).toList(),
+                          ],
+                        );
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (showSession1) ...[
+                            buildSessionSection(
+                              "Sesi 1 • ${TimezoneService.instance.calculateTimeRange(startWib: '00:00', durationMinutesPerSession: 180, sessionsCount: 1, targetTz: userTz)}",
+                              TimezoneService.session1Slots,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          buildSessionSection(
+                            "Sesi 2 • ${TimezoneService.instance.calculateTimeRange(startWib: '21:00', durationMinutesPerSession: 180, sessionsCount: 1, targetTz: userTz)}",
+                            TimezoneService.session2Slots,
+                          ),
+                        ],
                       );
                     },
                   ),
 
-                  // Dynamic Time Block Range Display (e.g., 21.00 - 22.30 WIB)
+                  // Dynamic Time Block Range Display (e.g., 21:00 - 22:00 WIB)
                   if (_selectedSlotWib != null) ...[
                     const SizedBox(height: 14),
                     Container(
@@ -875,7 +1029,10 @@ class _BookingModalState extends State<_BookingModal> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text("Rentang Waktu $_sessionsCount Sesi Terblokir ($userTz):", style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11)),
+                                Text(
+                                  "Rentang Waktu $_sessionsCount Sesi (${_sessionsCount * widget.service.durationMinutes} mnt • $_blocksNeeded blok):",
+                                  style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11),
+                                ),
                                 const SizedBox(height: 2),
                                 Text(
                                   TimezoneService.instance.calculateTimeRange(

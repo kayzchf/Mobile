@@ -3,6 +3,7 @@ import '../../constants/app_colors.dart';
 import '../../models/feedback_model.dart';
 import '../../services/db_helper.dart';
 import '../../services/auth_service.dart';
+import '../../services/online_cloud_service.dart';
 
 class CourseFeedbackScreen extends StatefulWidget {
   const CourseFeedbackScreen({super.key});
@@ -81,6 +82,7 @@ class _CourseFeedbackScreenState extends State<CourseFeedbackScreen> with Single
     );
 
     await DatabaseHelper.instance.insertFeedback(feedback);
+    OnlineCloudService.instance.syncFeedbackToCloud(feedback);
 
     if (!mounted) return;
     setState(() => _isSubmitting = false);

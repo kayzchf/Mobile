@@ -1,5 +1,6 @@
 import '../models/blockchain_block.dart';
 import 'db_helper.dart';
+import 'online_cloud_service.dart';
 
 class BlockchainService {
   static final BlockchainService instance = BlockchainService._init();
@@ -62,6 +63,7 @@ class BlockchainService {
     );
 
     await DatabaseHelper.instance.insertBlock(newBlock);
+    OnlineCloudService.instance.syncBlockToCloud(newBlock);
     return newBlock;
   }
 

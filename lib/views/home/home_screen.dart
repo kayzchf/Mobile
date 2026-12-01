@@ -21,8 +21,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   TarotCard? _dailyCard;
 
   String _searchQuery = "";
-  String _selectedElement = "Semua";
-  final List<String> _elements = ["Semua", "Fire", "Water", "Air", "Earth"];
+  String _selectedCategory = "Semua";
+  final List<String> _categories = [
+    "Semua",
+    "Major Arcana",
+    "Wands",
+    "Cups",
+    "Swords",
+    "Pentacles",
+  ];
+  String _selectedElement = "Semua Elemen";
+  final List<String> _elements = ["Semua Elemen", "Fire", "Water", "Air", "Earth"];
 
   double _tiltPitch = 0.0;
   double _tiltRoll = 0.0;
@@ -79,12 +88,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     if (mounted) {
       setState(() {
         _allCards = cards;
-        _filteredCards = cards;
         if (cards.isNotEmpty) {
           final dayIndex = DateTime.now().day % cards.length;
-          _dailyCard = cards[dayIndex];
+          _dailyCard ??= cards[dayIndex];
         }
       });
+      _filterCards();
     }
   }
 
@@ -150,19 +159,27 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   void _filterCards() {
     final query = _searchQuery.trim().toLowerCase();
+    final selectedCategory = _selectedCategory.toLowerCase();
     final selectedElement = _selectedElement.toLowerCase();
 
     setState(() {
       _filteredCards = _allCards.where((card) {
         final name = card.name.toLowerCase();
-        final matchesQuery =
-            query.isEmpty || name.contains(query);
+        final matchesQuery = query.isEmpty ||
+            name.contains(query) ||
+            card.categoryLabel.toLowerCase().contains(query) ||
+            card.keywords.any((k) => k.toLowerCase().contains(query));
+
+        final matchesCategory =
+            _selectedCategory == "Semua" ||
+            card.categoryLabel.toLowerCase() == selectedCategory;
 
         final matchesElement =
-            _selectedElement == "Semua" ||
+            _selectedCategory != "Major Arcana" ||
+            _selectedElement == "Semua Elemen" ||
             card.element.toLowerCase() == selectedElement;
 
-        return matchesQuery && matchesElement;
+        return matchesQuery && matchesCategory && matchesElement;
       }).toList();
     });
   }
@@ -201,6 +218,30 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
+  Widget _buildAssetFallback(TarotCard card, {double fallbackFontSize = 48, BoxFit fit = BoxFit.cover}) {
+    final imagePath = card.imagePath?.trim();
+    if (imagePath != null && imagePath.isNotEmpty) {
+      return Image.asset(
+        imagePath,
+        fit: fit,
+        errorBuilder: (context, error, stackTrace) {
+          return Center(
+            child: Text(
+              card.symbol,
+              style: TextStyle(fontSize: fallbackFontSize),
+            ),
+          );
+        },
+      );
+    }
+    return Center(
+      child: Text(
+        card.symbol,
+        style: TextStyle(fontSize: fallbackFontSize),
+      ),
+    );
+  }
+
   Widget buildTarotImage(
     TarotCard card, {
     double? width,
@@ -208,48 +249,52 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     double fallbackFontSize = 30,
     BoxFit fit = BoxFit.cover,
   }) {
-    final imagePath = card.imagePath?.trim();
-
-    if (imagePath == null || imagePath.isEmpty) {
-      return Center(
-        child: Text(
-          card.symbol,
-          style: TextStyle(fontSize: 60),
-        ),
+    final imageUrl = card.imageUrl?.trim();
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      return Image.network(
+        imageUrl,
+        width: width,
+        height: height,
+        fit: fit,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return Center(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.celestialCyan.withValues(alpha: 0.7),
+              ),
+            ),
+          );
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return _buildAssetFallback(card, fallbackFontSize: fallbackFontSize, fit: fit);
+        },
       );
     }
 
-    return Image.asset(
-      imagePath,
-      fit: BoxFit.contain,
-      errorBuilder: (context, error, stackTrace) {
-        return Center(
-          child: Text(
-            card.symbol,
-            style: TextStyle(fontSize: 60),
-          ),
-        );
-      },
-    );
+    return _buildAssetFallback(card, fallbackFontSize: fallbackFontSize, fit: fit);
   }
 
   Color _getElementColor(String element) {
     switch (element.toLowerCase()) {
       case 'fire':
       case 'api':
-        return AppColors.errorCrimson; // Merah untuk Api
+        return AppColors.errorCrimson; // Merah untuk Fire
       case 'water':
-      case 'air': 
-        return AppColors.celestialCyan; // Biru untuk Air
+        return AppColors.celestialCyan; // Biru untuk Water
       case 'earth':
       case 'tanah':
       case 'bumi':
-        return AppColors.successEmerald; // Hijau untuk Tanah/Bumi
-      case 'wind': // Jika menggunakan elemen udara/angin
+        return AppColors.successEmerald; // Hijau untuk Earth
+      case 'air':
+      case 'wind':
       case 'udara':
-        return Colors.amber; // Kuning/Emas untuk Udara // Warna default jika tidak cocok
+        return Colors.amber; // Kuning/Emas untuk Air (Udara)
       default:
-        return Colors.grey;
+        return AppColors.shimmerSilver;
     }
   }
 
@@ -280,7 +325,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     children: [
                       // Photo/Image Placeholder for Tarot Card
                       Container(
-                        width: 160,
+                        width: 150,
+                        height: 258,
                         decoration: BoxDecoration(
                           color: AppColors.cardSurfaceLight,
                           borderRadius: BorderRadius.circular(16),
@@ -299,7 +345,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         child: buildTarotImage(
                           card,
                           width: 150,
-                          height: 200,
+                          height: 258,
                           fallbackFontSize: 54,
                           fit: BoxFit.cover,
                         ),
@@ -307,6 +353,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       const SizedBox(height: 16),
                       Text(
                         card.name.toUpperCase(),
+                        textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
                               fontSize: 22,
                               color: AppColors.arcaneSilver,
@@ -314,12 +361,37 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        "${card.arcanaType} • Elemen ${card.element}",
-                        style: TextStyle(color: _getElementColor(card.element), fontWeight: FontWeight.w500),
+                        card.suit != null && card.suit!.isNotEmpty
+                            ? "${card.arcanaType} • ${card.categoryLabel} • Elemen ${card.element}"
+                            : "${card.arcanaType} • Elemen ${card.element}",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _getElementColor(card.element), fontWeight: FontWeight.w600),
                       ),
-                      const SizedBox(height: 20),
+                      if (card.keywords.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.center,
+                          children: card.keywords.map((kw) {
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: AppColors.neonPurple.withValues(alpha: 0.25),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.4)),
+                              ),
+                              child: Text(
+                                kw,
+                                style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
 
-                      if (card.affirmation.isNotEmpty)
+                      if (card.affirmation.isNotEmpty) ...[
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
@@ -339,12 +411,39 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                             ],
                           ),
                         ),
-                      const SizedBox(height: 20),
+                        const SizedBox(height: 16),
+                      ],
 
-                      _buildDetailSection("Makna Tegak", card.uprightMeaning, Icons.arrow_upward, AppColors.successEmerald),
-                      _buildDetailSection("Makna Terbalik", card.reversedMeaning, Icons.arrow_downward, AppColors.errorCrimson),
-                      _buildDetailSection("Tips Asmara", card.loveAdvice, Icons.favorite, AppColors.brightLavender),
-                      _buildDetailSection("Tips Karir & Cuan", card.careerAdvice, Icons.work_outline, AppColors.celestialCyan),
+                      _buildDetailSection("Makna Tegak (Upright)", card.uprightMeaning, Icons.arrow_upward, AppColors.successEmerald),
+                      _buildDetailSection("Makna Terbalik (Reversed)", card.reversedMeaning, Icons.arrow_downward, AppColors.errorCrimson),
+                      if (card.yesNoSummary.isNotEmpty || card.yesNoUpright.isNotEmpty)
+                        _buildDetailSection(
+                          "Yes / No Oracle",
+                          "Tegak: ${card.yesNoUpright.toUpperCase()} • Terbalik: ${card.yesNoReversed.toUpperCase()}"
+                              "${card.yesNoSummary.isNotEmpty ? '\n${card.yesNoSummary}' : ''}",
+                          Icons.help_outline,
+                          AppColors.celestialCyan,
+                        ),
+                      if ((card.astrologySign != null && card.astrologySign!.isNotEmpty) ||
+                          (card.astrologyPlanet != null && card.astrologyPlanet!.isNotEmpty) ||
+                          (card.astrologyDates != null && card.astrologyDates!.isNotEmpty) ||
+                          (card.elementalDignity != null && card.elementalDignity!.isNotEmpty))
+                        _buildDetailSection(
+                          "Astrologi & Korespondensi",
+                          [
+                            if (card.astrologySign != null && card.astrologySign!.isNotEmpty) "Zodiak: ${card.astrologySign}",
+                            if (card.astrologyPlanet != null && card.astrologyPlanet!.isNotEmpty) "Planet: ${card.astrologyPlanet}",
+                            if (card.astrologyDecan != null && card.astrologyDecan!.isNotEmpty) "Decan: ${card.astrologyDecan}",
+                            if (card.astrologyDates != null && card.astrologyDates!.isNotEmpty) "Tanggal: ${card.astrologyDates}",
+                            if (card.elementalDignity != null && card.elementalDignity!.isNotEmpty) "Dignitas: ${card.elementalDignity}",
+                          ].join("\n"),
+                          Icons.nights_stay_outlined,
+                          AppColors.brightLavender,
+                        ),
+                      if (card.loveAdvice.isNotEmpty)
+                        _buildDetailSection("Tips Asmara", card.loveAdvice, Icons.favorite, Colors.pinkAccent),
+                      if (card.careerAdvice.isNotEmpty)
+                        _buildDetailSection("Tips Karir & Cuan", card.careerAdvice, Icons.work_outline, AppColors.arcaneSilver),
                     ],
                   ),
                 ),
@@ -658,7 +757,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                               borderRadius: BorderRadius.circular(12),
                                             ),
                                             child: Text(
-                                              _dailyCard!.element,
+                                              "${_dailyCard!.categoryLabel} • ${_dailyCard!.element}",
                                               style: TextStyle(
                                                 color: _getElementColor(_dailyCard!.element),
                                                 fontSize: 11,
@@ -668,12 +767,23 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                         ],
                                       ),
                                       const SizedBox(height: 16),
-                                      SizedBox(
-                                        width: 180,
-                                        height: 230,
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(12),
-                                          child: buildTarotImage(_dailyCard!),
+                                      Container(
+                                        width: 148,
+                                        height: 254,
+                                        decoration: BoxDecoration(
+                                          color: AppColors.cardSurfaceLight,
+                                          borderRadius: BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: AppColors.arcaneSilver.withValues(alpha: 0.45),
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: buildTarotImage(
+                                          _dailyCard!,
+                                          width: 148,
+                                          height: 254,
+                                          fit: BoxFit.cover,
                                         ),
                                       ),
                                       const SizedBox(height: 12),
@@ -692,9 +802,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                           const SizedBox(width: 4),
                                           const Icon(Icons.vibration, size: 14, color: AppColors.brightLavender),
                                           const SizedBox(width: 6),
-                                          Text(
-                                            "Miringkan HP (Gyroscope 3D) • Goyang (Kocok Kartu)",
-                                            style: TextStyle(color: AppColors.shimmerSilver.withValues(alpha: 0.9), fontSize: 11),
+                                          Flexible(
+                                            child: Text(
+                                              "Miringkan HP (Gyroscope 3D) • Goyang (Kocok Kartu)",
+                                              textAlign: TextAlign.center,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(color: AppColors.shimmerSilver.withValues(alpha: 0.9), fontSize: 11),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -718,14 +833,23 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "KATALOG KARTU TAROT",
-                      style: TextStyle(
-                        color: AppColors.arcaneSilver,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.2,
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          "KATALOG KARTU TAROT",
+                          style: TextStyle(
+                            color: AppColors.arcaneSilver,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.2,
+                          ),
+                        ),
+                        Text(
+                          "${_filteredCards.length} dari ${_allCards.length} kartu",
+                          style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
 
@@ -736,7 +860,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         _filterCards();
                       },
                       decoration: InputDecoration(
-                        hintText: "Cari nama kartu (The Fool, The Lovers, ...)",
+                        hintText: "Cari nama, suit, atau kata kunci (The Fool, Cups, ...)",
                         hintStyle: const TextStyle(color: AppColors.mutedSilver, fontSize: 13),
                         prefixIcon: const Icon(Icons.search, color: AppColors.shimmerSilver),
                         fillColor: AppColors.cardSurfaceLight.withValues(alpha: 0.6),
@@ -745,27 +869,31 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     ),
                     const SizedBox(height: 10),
 
-                    // Element Filter Chips
+                    // Card Type / Suit Filter Chips (Major Arcana, Wands, Cups, Swords, Pentacles)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
-                        children: _elements.map((el) {
-                          final isSelected = _selectedElement == el;
+                        children: _categories.map((cat) {
+                          final isSelected = _selectedCategory == cat;
                           return Padding(
                             padding: const EdgeInsets.only(right: 8.0),
                             child: FilterChip(
-                              label: Text(el),
+                              label: Text(cat),
                               selected: isSelected,
                               selectedColor: AppColors.neonPurple,
                               checkmarkColor: Colors.white,
                               labelStyle: TextStyle(
                                 color: isSelected ? Colors.white : AppColors.shimmerSilver,
                                 fontSize: 12,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                               ),
                               backgroundColor: AppColors.cardSurfaceLight,
                               onSelected: (_) {
                                 setState(() {
-                                  _selectedElement = el;
+                                  _selectedCategory = cat;
+                                  if (_selectedCategory != "Major Arcana") {
+                                    _selectedElement = "Semua Elemen";
+                                  }
                                   _filterCards();
                                 });
                               },
@@ -774,6 +902,43 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         }).toList(),
                       ),
                     ),
+                    if (_selectedCategory == "Major Arcana") ...[
+                      const SizedBox(height: 6),
+                      // Element Filter Chips (Only shown when Major Arcana is selected)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: _elements.map((el) {
+                            final isSelected = _selectedElement == el;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8.0),
+                              child: FilterChip(
+                                label: Text(el),
+                                selected: isSelected,
+                                selectedColor: AppColors.astralIndigo,
+                                checkmarkColor: AppColors.celestialCyan,
+                                side: BorderSide(
+                                  color: isSelected
+                                      ? AppColors.celestialCyan
+                                      : AppColors.mysticViolet.withValues(alpha: 0.25),
+                                ),
+                                labelStyle: TextStyle(
+                                  color: isSelected ? AppColors.celestialCyan : AppColors.textMuted,
+                                  fontSize: 11,
+                                ),
+                                backgroundColor: AppColors.cardSurface,
+                                onSelected: (_) {
+                                  setState(() {
+                                    _selectedElement = el;
+                                    _filterCards();
+                                  });
+                                },
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -798,7 +963,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         crossAxisCount: 2,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
-                        childAspectRatio: 0.85,
+                        childAspectRatio: 0.68,
                       ),
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
@@ -822,30 +987,33 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Container(
-                                    width: 90,
-                                    height: 105,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.cardSurfaceLight,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: AppColors.mysticViolet.withValues(alpha: 0.6),
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: AppColors.neonPurple.withValues(alpha: 0.15),
-                                          blurRadius: 8,
+                                  Expanded(
+                                    child: AspectRatio(
+                                      aspectRatio: 0.58,
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          color: AppColors.cardSurfaceLight,
+                                          borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: AppColors.mysticViolet.withValues(alpha: 0.6),
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: AppColors.neonPurple.withValues(alpha: 0.15),
+                                              blurRadius: 8,
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: buildTarotImage(
-                                      card,
-                                      fallbackFontSize: 30,
-                                      fit: BoxFit.cover,
+                                        clipBehavior: Clip.antiAlias,
+                                        child: buildTarotImage(
+                                          card,
+                                          fallbackFontSize: 30,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 10),
                                   Text(
                                     card.name.toUpperCase(),
                                     textAlign: TextAlign.center,
@@ -865,7 +1033,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      card.element,
+                                      "${card.categoryLabel} • ${card.element}",
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(color: _getElementColor(card.element), fontSize: 10),
                                     ),
                                   ),

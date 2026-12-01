@@ -1,5 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../constants/app_colors.dart';
+import '../../services/ai_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/lbs_service.dart';
 import '../../services/notification_service.dart';
 
@@ -10,7 +14,8 @@ class MysticHubScreen extends StatefulWidget {
   State<MysticHubScreen> createState() => _MysticHubScreenState();
 }
 
-class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProviderStateMixin {
+class _MysticHubScreenState extends State<MysticHubScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
 
   // 1. Creative Love Matcher State
@@ -27,39 +32,123 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
   String _loveDescription = "";
   String _loveAdvice = "";
 
-  // 2. Feng Shui State
-  bool _fengShuiDailyNotif = true;
+  // 2. Soul Insight AI State (Persisted once per calendar day)
+  bool _soulInsightDailyNotif = true;
+  String _selectedMood = 'Tenang';
+  final TextEditingController _soulStoryController = TextEditingController();
+  SoulInsightResult? _soulInsightResult;
+  String? _soulInsightDate;
+  bool _isGeneratingSoulInsight = false;
+
+  final List<Map<String, String>> _moodOptions = const [
+    {'label': 'Bahagia', 'emoji': '😊'},
+    {'label': 'Tenang', 'emoji': '😌'},
+    {'label': 'Lelah', 'emoji': '😮‍💨'},
+    {'label': 'Cemas', 'emoji': '😰'},
+    {'label': 'Sedih', 'emoji': '😢'},
+    {'label': 'Bingung', 'emoji': '🤔'},
+    {'label': 'Tertekan', 'emoji': '😤'},
+  ];
 
   // 3. LBS Sanctuary State
   double? _distanceKm;
   String? _detectedCity;
+  DeviceLocationInfo? _locationInfo;
   bool _isLoadingDistance = false;
   bool _isAuraZone = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 3, vsync: this);
+    _loadSavedSoulInsight();
     _checkSanctuaryDistance();
+    AuthService.instance.addListener(_onAuthChanged);
+  }
+
+  void _onAuthChanged() {
+    _loadSavedSoulInsight();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadSavedSoulInsight();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    AuthService.instance.removeListener(_onAuthChanged);
     _tabController.dispose();
     _p1NameController.dispose();
     _p2NameController.dispose();
+    _soulStoryController.dispose();
     super.dispose();
+  }
+
+  String _todayDateKey() {
+    final now = DateTime.now();
+    return "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
+  }
+
+  String _soulInsightPrefsKey() {
+    final uid = AuthService.instance.currentUser?.id;
+    return 'soul_insight_daily_${uid ?? 'guest'}';
+  }
+
+  Future<void> _loadSavedSoulInsight() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_soulInsightPrefsKey());
+      final today = _todayDateKey();
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (decoded['date'] == today && decoded['result'] is Map<String, dynamic>) {
+          final loaded = SoulInsightResult.fromMap(decoded['result'] as Map<String, dynamic>);
+          if (mounted) {
+            setState(() {
+              _soulInsightResult = loaded;
+              _soulInsightDate = today;
+              _selectedMood = loaded.mood.isNotEmpty ? loaded.mood : 'Tenang';
+            });
+          }
+          return;
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _soulInsightResult = null;
+          _soulInsightDate = null;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveSoulInsight(SoulInsightResult result) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final today = _todayDateKey();
+      final payload = jsonEncode({
+        'date': today,
+        'result': result.toMap(),
+      });
+      await prefs.setString(_soulInsightPrefsKey(), payload);
+    } catch (_) {}
   }
 
   Future<void> _checkSanctuaryDistance() async {
     setState(() => _isLoadingDistance = true);
-    final dist = await LbsService.instance.getDistanceToSanctuaryKm();
-    final city = await LbsService.instance.getCurrentCityName();
+    final info = await LbsService.instance.getDeviceLocationInfo();
     if (mounted) {
       setState(() {
-        _distanceKm = dist;
-        _detectedCity = city;
-        _isAuraZone = (dist != null && dist <= 1.5);
+        _locationInfo = info;
+        _distanceKm = info.distanceKm;
+        _detectedCity = info.cityName;
+        _isAuraZone = info.isAuraZone;
         _isLoadingDistance = false;
       });
     }
@@ -176,7 +265,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
           unselectedLabelColor: AppColors.textMuted,
           tabs: const [
             Tab(icon: Icon(Icons.favorite), text: "Cinta"),
-            Tab(icon: Icon(Icons.wb_sunny_outlined), text: "Feng Shui"),
+            Tab(icon: Icon(Icons.psychology_alt_outlined), text: "Soul Insight"),
             Tab(icon: Icon(Icons.place_outlined), text: "Sanctuary"),
           ],
         ),
@@ -186,7 +275,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
           controller: _tabController,
           children: [
             _buildCreativeLoveMatcherTab(),
-            _buildFengShuiTab(),
+            _buildSoulInsightTab(),
             _buildLbsSanctuaryTab(),
           ],
         ),
@@ -497,84 +586,367 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
     );
   }
 
-  // --- TAB 2: DAILY ASTRAL FENG SHUI ---
-  Widget _buildFengShuiTab() {
+  Future<void> _generateSoulInsight() async {
+    final story = _soulStoryController.text.trim();
+    if (story.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.warningOrange,
+          content: Text("Yuk ceritakan dulu kondisi mood atau harimu di kotak input!"),
+        ),
+      );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isGeneratingSoulInsight = true);
+
+    await Future.delayed(const Duration(milliseconds: 600));
+    final user = AuthService.instance.currentUser;
+    final result = await AiTarotService.instance.generateSoulInsight(
+      mood: _selectedMood,
+      story: story,
+      userZodiac: user?.zodiacSign,
+    );
+
+    await _saveSoulInsight(result);
+    _soulStoryController.clear();
+
+    if (mounted) {
+      setState(() {
+        _soulInsightResult = result;
+        _soulInsightDate = _todayDateKey();
+        _isGeneratingSoulInsight = false;
+      });
+    }
+  }
+
+  // --- TAB 2: SOUL INSIGHT AI ---
+  Widget _buildSoulInsightTab() {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        // Daily Morning Notification Toggle Card
+        // Header Banner
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: AppColors.cardSurface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+            gradient: LinearGradient(
+              colors: [
+                AppColors.astralIndigo,
+                AppColors.deepViolet.withValues(alpha: 0.7),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: AppColors.celestialCyan.withValues(alpha: 0.4)),
           ),
-          child: Column(
+          child: const Row(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text("Notifikasi Feng Shui Pagi", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                      Text("Kirimkan tips energi setiap pagi hari", style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                    ],
-                  ),
-                  Switch(
-                    value: _fengShuiDailyNotif,
-                    activeThumbColor: AppColors.arcaneSilver,
-                    activeTrackColor: AppColors.neonPurple,
-                    onChanged: (val) {
-                      setState(() => _fengShuiDailyNotif = val);
-                      if (val) {
-                        NotificationService.instance.sendDailyFengShuiNotification();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: AppColors.neonPurple,
-                            content: Text("✨ Notifikasi Feng Shui harian diaktifkan! Contoh notifikasi telah dikirim."),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                ],
+              Text("✨", style: TextStyle(fontSize: 32)),
+              SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "SOUL INSIGHT AI",
+                      style: TextStyle(
+                        color: AppColors.arcaneSilver,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      "Pilih keadaan mood kamu hari ini dan ceritakan harimu. AI akan mengusulkan rekomendasi pakaian, makanan, dan aktivitas yang paling pas untukmu (1x sehari).",
+                      style: TextStyle(
+                        color: AppColors.shimmerSilver,
+                        fontSize: 12,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 16),
 
-        _buildFengShuiCard(
-          title: "Warna Pakaian Keberuntungan",
-          icon: Icons.checkroom,
-          color: AppColors.celestialCyan,
-          content: "Ungu Indigo & Silver Elegan. Menghadirkan ketenangan pikiran, fokus, serta memancarkan aura positif saat berinteraksi dengan orang lain.",
-        ),
-        _buildFengShuiCard(
-          title: "Aktivitas Penyelaras Energi",
-          icon: Icons.self_improvement,
-          color: AppColors.brightLavender,
-          content: "Berjalan santai di pagi hari, mendengarkan musik santai, dan journaling singkat. Hindari perdebatan yang menguras energi hari ini.",
-        ),
-        _buildFengShuiCard(
-          title: "Santapan Penyeimbang",
-          icon: Icons.restaurant,
-          color: AppColors.arcaneSilver,
-          content: "Minuman hangat seperti teh chamomile atau jahe madu, serta kacang-kacangan segar. Membantu sistem pencernaan dan menenangkan pikiran.",
-        ),
-        _buildFengShuiCard(
-          title: "Arah Energi Terbaik",
-          icon: Icons.explore,
-          color: AppColors.successEmerald,
-          content: "Timur Laut (Northeast). Tempatkan ruang kerja atau meja belajar menghadap cahaya alami untuk mengalirkan ide kreatif.",
+        if (_soulInsightResult == null) ...[
+          // Input Card: Mood Selector + Daily Story Input (shown only when not filled today)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: AppColors.cardSurface,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.mood, color: AppColors.celestialCyan, size: 18),
+                    SizedBox(width: 8),
+                    Text(
+                      "Bagaimana Keadaan Moodmu Hari Ini?",
+                      style: TextStyle(
+                        color: AppColors.celestialCyan,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _moodOptions.map((item) {
+                    final label = item['label']!;
+                    final emoji = item['emoji']!;
+                    final isSelected = _selectedMood == label;
+                    return ChoiceChip(
+                      label: Text("$emoji $label"),
+                      selected: isSelected,
+                      selectedColor: AppColors.neonPurple,
+                      backgroundColor: AppColors.cardSurfaceLight,
+                      side: BorderSide(
+                        color: isSelected
+                            ? AppColors.celestialCyan
+                            : AppColors.mysticViolet.withValues(alpha: 0.3),
+                      ),
+                      labelStyle: TextStyle(
+                        color: isSelected ? Colors.white : AppColors.shimmerSilver,
+                        fontSize: 12,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      ),
+                      onSelected: (_) {
+                        setState(() => _selectedMood = label);
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 18),
+
+                const Row(
+                  children: [
+                    Icon(Icons.edit_note, color: AppColors.brightLavender, size: 18),
+                    SizedBox(width: 8),
+                    Text(
+                      "Ceritakan Mood & Hari-Harimu",
+                      style: TextStyle(
+                        color: AppColors.brightLavender,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _soulStoryController,
+                  minLines: 4,
+                  maxLines: 6,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText:
+                        "Ceritakan apa yang sedang kamu rasakan atau alami hari ini (misal: lagi capek ngejar deadline tugas, kepikiran hubungan, atau lagi semangat banget...)",
+                    hintStyle: const TextStyle(color: AppColors.mutedSilver, fontSize: 12),
+                    filled: true,
+                    fillColor: AppColors.cardSurfaceLight.withValues(alpha: 0.7),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: AppColors.celestialCyan),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                ElevatedButton.icon(
+                  onPressed: _isGeneratingSoulInsight ? null : _generateSoulInsight,
+                  icon: _isGeneratingSoulInsight
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome, color: AppColors.celestialCyan),
+                  label: Text(
+                    _isGeneratingSoulInsight
+                        ? "AI Sedang Merangkai Saran..."
+                        : "Dapatkan Rekomendasi Soul Insight AI",
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.neonPurple,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ] else ...[
+          // Daily Locked Banner + AI Recommendation Results (replaces mood input until tomorrow)
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.deepSpace,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.successEmerald.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle, color: AppColors.successEmerald, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    "Soul Insight hari ini (${_soulInsightDate ?? _todayDateKey()}) sudah tercatat. Kembali lagi besok untuk mengisi refleksi baru.",
+                    style: const TextStyle(color: AppColors.shimmerSilver, fontSize: 11, height: 1.35),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  AppColors.astralIndigo.withValues(alpha: 0.9),
+                  AppColors.cardSurface,
+                ],
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppColors.celestialCyan.withValues(alpha: 0.5)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.psychology_alt, color: AppColors.celestialCyan, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "Insight Jiwa AI • Mood ${_soulInsightResult!.mood}",
+                        style: const TextStyle(
+                          color: AppColors.arcaneSilver,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _soulInsightResult!.insightMessage,
+                  style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.45),
+                ),
+                if (_soulInsightResult!.affirmation.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.voidBlack.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.shimmerSilver.withValues(alpha: 0.25)),
+                    ),
+                    child: Text(
+                      "✨ \"${_soulInsightResult!.affirmation}\"",
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.shimmerSilver,
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          _buildInsightCard(
+            title: "Rekomendasi Pakaian & Warna",
+            icon: Icons.checkroom,
+            color: AppColors.celestialCyan,
+            content: _soulInsightResult!.clothingRecommendation,
+          ),
+          _buildInsightCard(
+            title: "Rekomendasi Makanan & Minuman",
+            icon: Icons.restaurant,
+            color: AppColors.arcaneSilver,
+            content: _soulInsightResult!.foodRecommendation,
+          ),
+          _buildInsightCard(
+            title: "Rekomendasi Aktivitas",
+            icon: Icons.self_improvement,
+            color: AppColors.brightLavender,
+            content: _soulInsightResult!.activityRecommendation,
+          ),
+        ],
+
+        const SizedBox(height: 10),
+        // Daily Notification Toggle Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppColors.mysticViolet.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("Notifikasi Soul Insight Harian", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                    Text("Pengingat cek mood & saran AI setiap pagi", style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _soulInsightDailyNotif,
+                activeThumbColor: AppColors.arcaneSilver,
+                activeTrackColor: AppColors.neonPurple,
+                onChanged: (val) {
+                  setState(() => _soulInsightDailyNotif = val);
+                  if (val) {
+                    NotificationService.instance.sendDailySoulInsightNotification();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        backgroundColor: AppColors.neonPurple,
+                        content: Text("✨ Pengingat Soul Insight harian diaktifkan!"),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildFengShuiCard({required String title, required IconData icon, required Color color, required String content}) {
+  Widget _buildInsightCard({required String title, required IconData icon, required Color color, required String content}) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(18),
@@ -596,7 +968,7 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
             ],
           ),
           const SizedBox(height: 8),
-          Text(content, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, height: 1.4)),
+          Text(content, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, height: 1.45)),
         ],
       ),
     );
@@ -729,16 +1101,70 @@ class _MysticHubScreenState extends State<MysticHubScreen> with SingleTickerProv
                       children: [
                         const Text("Jarak GPS Anda saat ini:", style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                         _isLoadingDistance
-                            ? const Text("Mencari sinyal GPS...", style: TextStyle(color: AppColors.celestialCyan, fontSize: 13))
+                            ? const Text("Mencari sinyal GPS perangkat...", style: TextStyle(color: AppColors.celestialCyan, fontSize: 13))
                             : Text(
-                                _distanceKm != null ? "$_distanceKm km dari Malioboro" : "Aktifkan Izin Lokasi HP",
+                                _distanceKm != null ? "$_distanceKm km dari Malioboro" : "Lokasi GPS belum tersedia",
                                 style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                               ),
+                        if (!_isLoadingDistance && _locationInfo?.latitude != null && _locationInfo?.longitude != null)
+                          Text(
+                            "Koordinat: ${_locationInfo!.latitude!.toStringAsFixed(5)}, ${_locationInfo!.longitude!.toStringAsFixed(5)}",
+                            style: const TextStyle(color: AppColors.textMuted, fontSize: 10, fontFamily: 'monospace'),
+                          ),
                       ],
                     ),
                   ),
                 ],
               ),
+              if (!_isLoadingDistance && _locationInfo?.errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningOrange.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.warningOrange.withValues(alpha: 0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _locationInfo!.errorMessage!,
+                        style: const TextStyle(color: AppColors.warningOrange, fontSize: 12),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _checkSanctuaryDistance,
+                            icon: const Icon(Icons.refresh, size: 14),
+                            label: const Text("Coba Lagi", style: TextStyle(fontSize: 11)),
+                          ),
+                          if (_locationInfo!.locationServiceDisabled)
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await LbsService.instance.openLocationSettings();
+                                _checkSanctuaryDistance();
+                              },
+                              icon: const Icon(Icons.location_searching, size: 14),
+                              label: const Text("Aktifkan GPS", style: TextStyle(fontSize: 11)),
+                            ),
+                          if (_locationInfo!.permissionDeniedForever)
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await LbsService.instance.openAppSettings();
+                                _checkSanctuaryDistance();
+                              },
+                              icon: const Icon(Icons.settings, size: 14),
+                              label: const Text("Buka Pengaturan", style: TextStyle(fontSize: 11)),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
 
               if (_isAuraZone)

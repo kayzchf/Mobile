@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
 import 'currency_service.dart';
 import 'db_helper.dart';
+import 'online_cloud_service.dart';
 
 class AuthService extends ChangeNotifier {
   static final AuthService instance = AuthService._init();
@@ -45,12 +46,14 @@ class AuthService extends ChangeNotifier {
     String currencyPref = 'IDR',
   }) async {
     try {
-      final existingUser = await DatabaseHelper.instance.getUserByUsernameOrEmail(username);
+      final existingUser = await DatabaseHelper.instance.getUserByUsernameOrEmail(username) ??
+          await OnlineCloudService.instance.fetchUserFromCloud(username);
       if (existingUser != null) {
         return {'success': false, 'message': 'Username ini sudah dipakai. Coba username lain ya!'};
       }
 
-      final existingEmail = await DatabaseHelper.instance.getUserByUsernameOrEmail(email);
+      final existingEmail = await DatabaseHelper.instance.getUserByUsernameOrEmail(email) ??
+          await OnlineCloudService.instance.fetchUserFromCloud(email);
       if (existingEmail != null) {
         return {'success': false, 'message': 'Email ini sudah terdaftar. Silakan langsung login ya!'};
       }
@@ -71,6 +74,9 @@ class AuthService extends ChangeNotifier {
       final id = await DatabaseHelper.instance.insertUser(newUser);
       _currentUser = newUser.copyWith(id: id);
 
+      // Sync newly registered user to PostgreSQL cloud database (cloud_users)
+      await OnlineCloudService.instance.syncUserToCloud(_currentUser!);
+
       // Save user ID & username to prefs for quick fingerprint login
       await _saveSession(id, _generateToken(username));
       final prefs = await SharedPreferences.getInstance();
@@ -88,20 +94,46 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  // Login with Username or Email
+  // Login with Username or Email (Local SQLite + PostgreSQL Cloud fallback)
   Future<Map<String, dynamic>> login({
     required String usernameOrEmail,
     required String password,
   }) async {
     try {
-      final user = await DatabaseHelper.instance.getUserByUsernameOrEmail(usernameOrEmail);
-      if (user == null) {
-        return {'success': false, 'message': 'Akun dengan username/email ini tidak ditemukan.'};
-      }
-
+      UserModel? user = await DatabaseHelper.instance.getUserByUsernameOrEmail(usernameOrEmail);
       final inputHash = hashPassword(password);
-      if (user.passwordHash != inputHash) {
-        return {'success': false, 'message': 'Kata sandi belum tepat. Cek lagi ya!'};
+
+      if (user == null) {
+        final cloudUser = await OnlineCloudService.instance.fetchUserFromCloud(usernameOrEmail);
+        if (cloudUser == null) {
+          return {'success': false, 'message': 'Akun dengan username/email ini tidak ditemukan.'};
+        }
+        if (cloudUser.passwordHash != inputHash) {
+          return {'success': false, 'message': 'Kata sandi belum tepat. Cek lagi ya!'};
+        }
+
+        // Cache cloud user into local SQLite
+        final localUserToInsert = UserModel(
+          username: cloudUser.username,
+          email: cloudUser.email,
+          passwordHash: cloudUser.passwordHash,
+          birthDate: cloudUser.birthDate,
+          timezonePref: cloudUser.timezonePref,
+          avatarUrl: cloudUser.avatarUrl,
+          avatarGender: cloudUser.avatarGender,
+          role: cloudUser.role,
+          currencyPref: cloudUser.currencyPref,
+          biometricEnabled: cloudUser.biometricEnabled,
+          createdAt: cloudUser.createdAt,
+        );
+        final localId = await DatabaseHelper.instance.insertUser(localUserToInsert);
+        user = localUserToInsert.copyWith(id: localId);
+      } else {
+        if (user.passwordHash != inputHash) {
+          return {'success': false, 'message': 'Kata sandi belum tepat. Cek lagi ya!'};
+        }
+        // Keep cloud_users up to date when logging in from local account
+        OnlineCloudService.instance.syncUserToCloud(user);
       }
 
       _currentUser = user;
@@ -234,6 +266,7 @@ class AuthService extends ChangeNotifier {
     final rows = await DatabaseHelper.instance.updateUser(updated);
     if (rows > 0) {
       _currentUser = updated;
+      OnlineCloudService.instance.syncUserToCloud(updated);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefLastUsernameKey, username.trim());
 
@@ -251,8 +284,10 @@ class AuthService extends ChangeNotifier {
   // Delete User Account
   Future<bool> deleteAccount() async {
     if (_currentUser == null || _currentUser!.id == null) return false;
+    final usernameToDelete = _currentUser!.username;
     final rows = await DatabaseHelper.instance.deleteUser(_currentUser!.id!);
     if (rows > 0) {
+      OnlineCloudService.instance.deleteUserFromCloud(usernameToDelete);
       await logout();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefUserIdKey);
@@ -267,6 +302,7 @@ class AuthService extends ChangeNotifier {
     if (_currentUser?.id != null) {
       await DatabaseHelper.instance.updateUserBiometric(_currentUser!.id!, enabled);
       _currentUser = _currentUser!.copyWith(biometricEnabled: enabled);
+      OnlineCloudService.instance.syncUserToCloud(_currentUser!);
       notifyListeners();
     }
   }

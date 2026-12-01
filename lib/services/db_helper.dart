@@ -10,6 +10,7 @@ import '../models/feedback_model.dart';
 import '../constants/tarot_data.dart';
 import 'timezone_service.dart';
 import 'online_cloud_service.dart';
+import 'tarot_api_service.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -33,12 +34,53 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
+      onUpgrade: _onUpgradeDB,
       onOpen: (db) async {
         await _ensureReaderAccount(db);
       },
     );
+  }
+
+  Future<void> _onUpgradeDB(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('DROP TABLE IF EXISTS tarot_cards');
+      await _createTarotCardsTable(db);
+    }
+  }
+
+  Future<void> _createTarotCardsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE tarot_cards (
+        id INTEGER PRIMARY KEY,
+        slug TEXT NOT NULL DEFAULT '',
+        number INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        arcana_type TEXT NOT NULL,
+        suit TEXT,
+        rank TEXT,
+        element TEXT NOT NULL,
+        upright_meaning TEXT NOT NULL,
+        reversed_meaning TEXT NOT NULL,
+        yes_no_upright TEXT NOT NULL DEFAULT '',
+        yes_no_reversed TEXT NOT NULL DEFAULT '',
+        yes_no_summary TEXT NOT NULL DEFAULT '',
+        astrology_sign TEXT,
+        astrology_planet TEXT,
+        astrology_decan TEXT,
+        astrology_dates TEXT,
+        elemental_dignity TEXT,
+        love_advice TEXT NOT NULL,
+        career_advice TEXT NOT NULL,
+        keywords TEXT NOT NULL,
+        affirmation TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        image_path TEXT,
+        image_url TEXT,
+        card_url TEXT
+      )
+    ''');
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -61,23 +103,7 @@ class DatabaseHelper {
     ''');
 
     // 2. Tarot Cards Table
-    await db.execute('''
-      CREATE TABLE tarot_cards (
-        id INTEGER PRIMARY KEY,
-        number INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        arcana_type TEXT NOT NULL,
-        element TEXT NOT NULL,
-        upright_meaning TEXT NOT NULL,
-        reversed_meaning TEXT NOT NULL,
-        love_advice TEXT NOT NULL,
-        career_advice TEXT NOT NULL,
-        keywords TEXT NOT NULL,
-        affirmation TEXT NOT NULL,
-        symbol TEXT NOT NULL,
-        image_path TEXT
-      )
-    ''');
+    await _createTarotCardsTable(db);
 
     // 3. Bookings Table
     await db.execute('''
@@ -306,14 +332,19 @@ class DatabaseHelper {
       if (db != null) {
         final maps = await db.query(
           'bookings',
-          columns: ['session_time_wib', 'sessions_count'],
+          columns: ['session_time_wib', 'sessions_count', 'duration_minutes'],
           where: 'session_date = ? AND payment_status != ?',
           whereArgs: [date, 'CANCELLED'],
         );
         for (final row in maps) {
           final start = row['session_time_wib'] as String;
           final count = (row['sessions_count'] as int?) ?? 1;
-          final slots = TimezoneService.instance.getSlotsForSession(start, count);
+          final duration = (row['duration_minutes'] as int?) ?? 30;
+          final slots = TimezoneService.instance.getSlotsForSession(
+            start,
+            count,
+            durationMinutesPerSession: duration,
+          );
           occupied.addAll(slots);
         }
       }
@@ -321,9 +352,20 @@ class DatabaseHelper {
 
     // Also include slots from PostgreSQL cloud
     try {
-      final cloudSlots = await OnlineCloudService.instance.fetchBookedSlotsForDate(date);
-      for (final slot in cloudSlots) {
-        occupied.addAll(TimezoneService.instance.getSlotsForSession(slot, 1));
+      final cloudBookings = await OnlineCloudService.instance.fetchBookedSlotDetailsForDate(date);
+      for (final row in cloudBookings) {
+        final start = row['session_time'] as String? ?? '';
+        final count = (row['sessions_count'] as int?) ?? 1;
+        final duration = (row['duration_minutes'] as int?) ?? 30;
+        if (start.isNotEmpty) {
+          occupied.addAll(
+            TimezoneService.instance.getSlotsForSession(
+              start,
+              count,
+              durationMinutesPerSession: duration,
+            ),
+          );
+        }
       }
     } catch (_) {}
 
@@ -371,6 +413,16 @@ class DatabaseHelper {
     return res;
   }
 
+  String get _h3CutoffDateStr {
+    final cutoffDate = DateTime.now().subtract(const Duration(days: 3));
+    return "${cutoffDate.year}-${cutoffDate.month.toString().padLeft(2, '0')}-${cutoffDate.day.toString().padLeft(2, '0')}";
+  }
+
+  bool isExpiredH3(String sessionDate) {
+    if (sessionDate.trim().isEmpty) return false;
+    return sessionDate.compareTo(_h3CutoffDateStr) < 0;
+  }
+
   Future<void> syncCloudChats(String bookingId) async {
     try {
       final cloudChats = await OnlineCloudService.instance.fetchLiveChatMessages(bookingId);
@@ -379,6 +431,9 @@ class DatabaseHelper {
       if (db == null) return;
 
       for (final c in cloudChats) {
+        final msgDate = (c['session_date'] as String? ?? '').trim();
+        if (msgDate.isNotEmpty && isExpiredH3(msgDate)) continue;
+
         final exists = await db.query(
           'live_reader_chats',
           where: 'booking_id = ? AND sender = ? AND message = ?',
@@ -391,7 +446,7 @@ class DatabaseHelper {
             'sender': c['sender'],
             'message': c['message'],
             'timestamp': c['timestamp'] ?? DateTime.now().toIso8601String(),
-            'session_date': c['session_date'] ?? '',
+            'session_date': msgDate,
           });
         }
       }
@@ -400,6 +455,7 @@ class DatabaseHelper {
 
   Future<bool> isChatInitiatedByReader(String bookingId) async {
     try {
+      await cleanupExpiredChatsH3();
       await syncCloudChats(bookingId);
       final db = await database;
       if (db != null) {
@@ -452,45 +508,62 @@ class DatabaseHelper {
     final db = await database;
     if (db == null) return 0;
 
-    final cutoffDate = DateTime.now().subtract(const Duration(days: 3));
-    final cutoffStr = "${cutoffDate.year}-${cutoffDate.month.toString().padLeft(2, '0')}-${cutoffDate.day.toString().padLeft(2, '0')}";
-
     return await db.delete(
       'live_reader_chats',
       where: 'session_date < ?',
-      whereArgs: [cutoffStr],
+      whereArgs: [_h3CutoffDateStr],
     );
   }
 
   // --- TAROT CARD OPERATIONS ---
+  Future<List<TarotCard>> syncTarotCardsFromApi({bool forceRefresh = false}) async {
+    final cards = await TarotApiService.instance.fetchAllTarotCards(forceRefresh: forceRefresh);
+    try {
+      final db = await database;
+      if (db != null && cards.isNotEmpty) {
+        final batch = db.batch();
+        batch.delete('tarot_cards');
+        for (final card in cards) {
+          batch.insert('tarot_cards', card.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await batch.commit(noResult: true);
+      }
+    } catch (_) {}
+    return cards;
+  }
+
   Future<void> refreshTarotImages() async {
     try {
       final db = await database;
       if (db == null) return;
-      for (var card in TarotDeckData.majorArcanaCards) {
-        if (card.imagePath != null && card.imagePath!.isNotEmpty) {
-          await db.update(
-            'tarot_cards',
-            {'image_path': card.imagePath},
-            where: 'number = ?',
-            whereArgs: [card.number],
-          );
-        }
+      final countResult = await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM tarot_cards WHERE image_url IS NOT NULL AND image_url != ""',
+      );
+      final count = Sqflite.firstIntValue(countResult) ?? 0;
+      if (count < 78) {
+        await syncTarotCardsFromApi();
       }
-    } catch (_) {}
+    } catch (_) {
+      await syncTarotCardsFromApi();
+    }
   }
 
-  Future<List<TarotCard>> getAllTarotCards() async {
+  Future<List<TarotCard>> getAllTarotCards({bool forceRefresh = false}) async {
+    if (forceRefresh) {
+      return await syncTarotCardsFromApi(forceRefresh: true);
+    }
     try {
       final db = await database;
-      if (db == null) return TarotDeckData.majorArcanaCards;
-      final maps = await db.query('tarot_cards', orderBy: 'number ASC');
-      if (maps.isEmpty) {
-        return TarotDeckData.majorArcanaCards;
+      if (db == null) {
+        return await TarotApiService.instance.fetchAllTarotCards();
+      }
+      final maps = await db.query('tarot_cards', orderBy: 'id ASC');
+      if (maps.length < 78) {
+        return await syncTarotCardsFromApi();
       }
       return maps.map((e) => TarotCard.fromMap(e)).toList();
     } catch (_) {
-      return TarotDeckData.majorArcanaCards;
+      return await TarotApiService.instance.fetchAllTarotCards();
     }
   }
 
